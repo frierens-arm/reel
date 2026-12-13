@@ -82,11 +82,12 @@ Fusion (all arm64) can run it natively.
 
 ## Bluetooth, audio and network
 
-- Bluetooth: `bluez` and `bluetoothd`; pair with `bluetoothctl` from a console.
-  PulseAudio in system mode plays A2DP through `module-bluez5-discover`.
-- Wi-Fi: NetworkManager. On a device with a keyboard, open a console (the UI
-  does not have a Wi-Fi picker yet) and run
-  `nmcli device wifi connect "<ssid>" password "<password>"`.
+- Bluetooth: `bluez` and `bluetoothd`; scan, pair and connect from the status
+  menu in the header. PulseAudio in system mode plays A2DP through
+  `module-bluez5-discover`.
+- Wi-Fi: NetworkManager. Open the status menu in the header, pick a network and
+  type the password. Reel joins that network again at boot until you press
+  **Forget**.
 - Ethernet: NetworkManager brings it up with DHCP.
 - WireGuard: put a `wg-quick` config at `reel-state/wireguard.conf` on the
   stick. The session brings it up at boot.

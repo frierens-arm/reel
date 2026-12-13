@@ -11,6 +11,7 @@ mod shares;
 mod state;
 mod store;
 mod sync;
+mod system;
 mod torrent;
 mod ui;
 

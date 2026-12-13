@@ -9,6 +9,7 @@ use crate::shares;
 use crate::state::{WatchEntry, WatchState};
 use crate::store;
 use crate::sync;
+use crate::system;
 use slint::{ModelRc, SharedString, VecModel, Weak};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,6 +138,98 @@ fn human_size(bytes: u64) -> String {
     } else {
         format!("{:.0} MB", bytes as f64 / 1_000_000.0)
     }
+}
+
+fn wifi_row_list(nets: &[system::WifiNetwork]) -> Vec<WifiRow> {
+    nets.iter()
+        .map(|n| WifiRow {
+            ssid: n.ssid.clone().into(),
+            detail: if n.secured && !n.security.is_empty() { n.security.clone() } else { "open".into() }.into(),
+            strength: n.signal,
+            active: n.active,
+            secured: n.secured,
+        })
+        .collect()
+}
+
+fn bt_row_list(devices: &[system::BtDevice]) -> Vec<BtRow> {
+    devices
+        .iter()
+        .map(|d| BtRow {
+            id: d.mac.clone().into(),
+            name: d.name.clone().into(),
+            detail: if d.connected {
+                "connected".into()
+            } else if d.paired {
+                "paired".into()
+            } else {
+                "not paired".into()
+            },
+            connected: d.connected,
+            paired: d.paired,
+        })
+        .collect()
+}
+
+fn apply_status(ui: &MainWindow, s: &system::Status) {
+    ui.set_clock_text(s.clock.clone().into());
+    ui.set_date_text(s.date.clone().into());
+    ui.set_battery_pct(s.battery_pct);
+    ui.set_battery_charging(s.battery_charging);
+    ui.set_battery_text(s.battery_text.clone().into());
+    // While a connect or pair runs, keep the switch where the user put it.
+    if !ui.get_wifi_busy() {
+        ui.set_wifi_on(s.wifi_on);
+        ui.set_wifi_strength(s.wifi_strength);
+    }
+    if !ui.get_bt_busy() {
+        ui.set_bt_on(s.bt_on);
+    }
+    ui.set_cpu_pct(s.cpu_pct);
+    ui.set_mem_pct(s.mem_pct);
+    ui.set_mem_text(s.mem_text.clone().into());
+    ui.set_uptime_text(s.uptime_text.clone().into());
+    ui.set_net_label(s.net_text.clone().into());
+    ui.set_ip_text(s.ip.clone().into());
+}
+
+/// Read the real state and update the status menu and the header chip.
+/// Runs on a worker thread; the UI update goes through the event loop.
+fn refresh_after(weak: &Weak<MainWindow>, message: String) {
+    let status = system::status();
+    let nets = system::wifi_networks();
+    let devices = system::bluetooth_devices();
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            apply_status(&ui, &status);
+            ui.set_wifi_rows(ModelRc::new(VecModel::from(wifi_row_list(&nets))));
+            ui.set_bt_rows(ModelRc::new(VecModel::from(bt_row_list(&devices))));
+            ui.set_wifi_busy(false);
+            ui.set_bt_busy(false);
+            if !message.is_empty() {
+                ui.set_panel_status(message.into());
+            }
+        }
+    });
+}
+
+fn start_monitor(ui: Weak<MainWindow>) {
+    thread::spawn(move || {
+        loop {
+            let status = system::status();
+            let weak = ui.clone();
+            let alive = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_status(&ui, &status);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+    });
 }
 
 fn refresh_lists(app: &App, ui: &MainWindow) {
@@ -483,6 +576,7 @@ fn save_bug_report(app: &App) -> Result<PathBuf, String> {
     safe.sync.password = redact(&safe.sync.password);
     safe.sync.secret_key = redact(&safe.sync.secret_key);
     safe.sync.access_key = redact(&safe.sync.access_key);
+    safe.wifi_password = redact(&safe.wifi_password);
     for share in &mut safe.shares {
         share.password = redact(&share.password);
     }
@@ -832,6 +926,208 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         });
     }
     {
+        let weak = ui.as_weak();
+        ui.on_tray_toggled(move |open| {
+            if !open {
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_panel_status("".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || refresh_after(&weak, String::new()));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_wifi_toggle(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_panel_status(if on { "Turning Wi-Fi on..." } else { "Turning Wi-Fi off..." }.into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::wifi_radio(on) {
+                    Ok(()) if on => "Wi-Fi on.".to_string(),
+                    Ok(()) => "Wi-Fi off.".to_string(),
+                    Err(e) => format!("Wi-Fi: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_wifi_scan(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wifi_busy(true);
+                ui.set_panel_status("Scanning for Wi-Fi networks...".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                system::wifi_rescan();
+                system::forget_network();
+                let nets = system::wifi_networks();
+                let count = nets.len();
+                let weak = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_wifi_rows(ModelRc::new(VecModel::from(wifi_row_list(&nets))));
+                        ui.set_wifi_busy(false);
+                        ui.set_panel_status(format!("{count} networks found.").into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_wifi_connect(move |ssid, password| {
+            let ssid = ssid.trim().to_string();
+            let password = password.to_string();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wifi_password("".into());
+                if ssid.is_empty() {
+                    ui.set_panel_status("Pick a network in the list first.".into());
+                    return;
+                }
+                ui.set_wifi_busy(true);
+                ui.set_panel_status(format!("Connecting to {ssid}...").into());
+            }
+            let app = app.clone();
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::wifi_connect(&ssid, &password) {
+                    Ok(m) => {
+                        // Keep the network so the next boot joins it again.
+                        if let Ok(mut guard) = app.lock() {
+                            guard.settings.wifi_ssid = ssid.clone();
+                            guard.settings.wifi_password = password.clone();
+                            let _ = guard.settings.save();
+                        }
+                        m
+                    }
+                    Err(e) => format!("Wi-Fi: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_wifi_disconnect(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wifi_busy(true);
+                ui.set_panel_status("Disconnecting...".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::wifi_disconnect() {
+                    Ok(m) => m,
+                    Err(e) => format!("Wi-Fi: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_wifi_forget(move || {
+            if let Ok(mut guard) = app.lock() {
+                guard.settings.wifi_ssid.clear();
+                guard.settings.wifi_password.clear();
+                let _ = guard.settings.save();
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_wifi_busy(true);
+                ui.set_panel_status("Forgetting the saved network...".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                // A machine with no Wi-Fi still forgets the saved network.
+                let _ = system::wifi_disconnect();
+                refresh_after(&weak, "Saved network forgotten.".to_string());
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_bt_toggle(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_panel_status(if on { "Turning Bluetooth on..." } else { "Turning Bluetooth off..." }.into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::bluetooth_power(on) {
+                    Ok(m) => m,
+                    Err(e) => format!("Bluetooth: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_bt_scan(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_bt_busy(true);
+                ui.set_panel_status("Scanning for Bluetooth devices...".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let devices = system::bluetooth_scan();
+                let count = devices.len();
+                let weak = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_bt_rows(ModelRc::new(VecModel::from(bt_row_list(&devices))));
+                        ui.set_bt_busy(false);
+                        ui.set_panel_status(format!("{count} Bluetooth devices found.").into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_bt_pair(move |mac| {
+            let mac = mac.to_string();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_bt_busy(true);
+                ui.set_panel_status("Pairing...".into());
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::bluetooth_pair(&mac) {
+                    Ok(_) => match system::bluetooth_connect(&mac, true) {
+                        Ok(_) => "Paired and connected.".to_string(),
+                        Err(e) => format!("Paired, but connect failed: {e}"),
+                    },
+                    Err(e) => format!("Pair failed: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_bt_action(move |mac, connect| {
+            let mac = mac.to_string();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_bt_busy(true);
+            }
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let message = match system::bluetooth_connect(&mac, connect) {
+                    Ok(m) => m,
+                    Err(e) => format!("Bluetooth: {e}"),
+                };
+                refresh_after(&weak, message);
+            });
+        });
+    }
+    {
         let app = app.clone();
         ui.on_quit_app(move || {
             if let Ok(guard) = app.lock() {
@@ -845,5 +1141,24 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         });
     }
 
+    // Join the last Wi-Fi network without a click. It stays quiet: the panel
+    // shows the truth, and a missing network must not open a dialog at boot.
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        thread::spawn(move || {
+            let (ssid, password) = match app.lock() {
+                Ok(guard) => (guard.settings.wifi_ssid.clone(), guard.settings.wifi_password.clone()),
+                Err(_) => return,
+            };
+            if ssid.is_empty() || system::network().ssid == ssid {
+                return;
+            }
+            let _ = system::wifi_connect(&ssid, &password);
+            refresh_after(&weak, String::new());
+        });
+    }
+
+    start_monitor(ui.as_weak());
     ui.run().map_err(|e| e.to_string())
 }

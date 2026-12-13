@@ -30,6 +30,22 @@ export struct BootFact {
     value: string,
 }
 
+export struct WifiRow {
+    ssid: string,
+    detail: string,
+    strength: int,
+    active: bool,
+    secured: bool,
+}
+
+export struct BtRow {
+    id: string,
+    name: string,
+    detail: string,
+    connected: bool,
+    paired: bool,
+}
+
 component HairLine inherits Rectangle {
     height: 1px;
     background: #242c37;
@@ -89,15 +105,16 @@ component Field inherits Rectangle {
     background: #0d1116;
     border-width: 1px;
     border-color: #2a3340;
-    TextInput {
-        x: 12px;
-        width: parent.width - 24px;
-        height: parent.height;
-        text <=> root.text;
-        color: #edf1f7;
-        font-size: 15px;
-        vertical-alignment: center;
-    }
+            TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text <=> root.text;
+            color: #edf1f7;
+            font-size: 15px;
+            vertical-alignment: center;
+            input-type: root.secret ? InputType.password : InputType.text;
+        }
     if root.text == "": Text {
         x: 12px;
         width: parent.width - 24px;
@@ -129,6 +146,66 @@ component Toggle inherits Rectangle {
             root.checked = !root.checked;
             root.toggled();
         }
+    }
+}
+
+// Four bars that follow a 0-100 radio signal.
+component SignalBars inherits Rectangle {
+    in property <int> strength: -1;
+    in property <bool> on: true;
+    width: 20px;
+    height: 14px;
+    for i in 4: Rectangle {
+        x: i * 5px;
+        y: parent.height - (5px + i * 3px);
+        width: 3px;
+        height: 5px + i * 3px;
+        background: root.on && root.strength > i * 25 ? #f0a500 : #39424f;
+    }
+}
+
+// Battery outline with a fill that follows the charge.
+component BatteryGlyph inherits Rectangle {
+    in property <int> level: 0;
+    in property <bool> charging: false;
+    width: 30px;
+    height: 14px;
+    Rectangle {
+        width: parent.width - 4px;
+        height: parent.height;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: #7d899b;
+        background: transparent;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: (parent.width - 4px) * Math.max(0, Math.min(100, root.level)) / 100;
+            height: parent.height - 4px;
+            border-radius: 1px;
+            background: root.level <= 15 ? #ff6b6b : (root.charging ? #3dd68c : #d7dde7);
+        }
+    }
+    Rectangle {
+        x: parent.width - 3px;
+        y: 4px;
+        width: 3px;
+        height: parent.height - 8px;
+        border-radius: 1px;
+        background: #7d899b;
+    }
+}
+
+component Meter inherits Rectangle {
+    in property <int> pct: 0;
+    height: 6px;
+    border-radius: 3px;
+    background: #1a2129;
+    Rectangle {
+        width: parent.width * Math.max(0, Math.min(100, root.pct)) / 100;
+        height: parent.height;
+        border-radius: 3px;
+        background: #f0a500;
     }
 }
 
@@ -538,6 +615,30 @@ export component MainWindow inherits Window {
     in-out property <string> store_index;
     in-out property <string> magnet;
 
+    // Status menu: clock, battery, network, Bluetooth and resources.
+    in-out property <bool> tray_open: false;
+    in-out property <string> clock_text;
+    in-out property <string> date_text;
+    in-out property <int> battery_pct: -1;
+    in-out property <bool> battery_charging: false;
+    in-out property <string> battery_text;
+    in-out property <bool> wifi_on: false;
+    in-out property <int> wifi_strength: -1;
+    in-out property <string> net_label;
+    in-out property <string> ip_text;
+    in-out property <bool> bt_on: false;
+    in-out property <int> cpu_pct: 0;
+    in-out property <int> mem_pct: 0;
+    in-out property <string> mem_text;
+    in-out property <string> uptime_text;
+    in-out property <string> panel_status;
+    in-out property <bool> wifi_busy: false;
+    in-out property <bool> bt_busy: false;
+    in-out property <[WifiRow]> wifi_rows;
+    in-out property <[BtRow]> bt_rows;
+    in-out property <string> wifi_ssid;
+    in-out property <string> wifi_password;
+
     // Share form.
     in-out property <string> share_name;
     in-out property <string> share_protocol: "smb";
@@ -559,6 +660,16 @@ export component MainWindow inherits Window {
     callback save_bug_report();
     callback sync_now();
     callback quit_app();
+    callback tray_toggled(bool);
+    callback wifi_toggle(bool);
+    callback wifi_scan();
+    callback wifi_connect(string, string);
+    callback wifi_disconnect();
+    callback wifi_forget();
+    callback bt_toggle(bool);
+    callback bt_scan();
+    callback bt_pair(string);
+    callback bt_action(string, bool);
 
     VerticalLayout {
         // Header
@@ -599,11 +710,51 @@ export component MainWindow inherits Window {
                 NavButton { width: 100px; label: "Store"; active: root.view == 3; clicked => { root.nav(3); } }
                 NavButton { width: 100px; label: "Settings"; active: root.view == 4; clicked => { root.nav(4); } }
                 HorizontalLayout { horizontal-stretch: 1; }
-                Text {
-                    text: root.gpu_line;
-                    color: #5f6b7d;
-                    font-size: 12px;
-                    vertical-alignment: center;
+
+                // The status chip opens the system menu. It is the only way to
+                // reach Wi-Fi and Bluetooth on a machine with no console.
+                Rectangle {
+                    height: 44px;
+                    border-radius: 10px;
+                    background: root.tray_open ? #1c232c : #12161c;
+                    border-width: 1px;
+                    border-color: root.tray_open ? #39424f : #1d2530;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "BT";
+                            color: root.bt_on ? #f0a500 : #4d5866;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        SignalBars { strength: root.wifi_strength; on: root.wifi_on; }
+                        if root.battery_pct >= 0: BatteryGlyph { level: root.battery_pct; charging: root.battery_charging; }
+                        if root.battery_pct >= 0: Text {
+                            text: "\{root.battery_pct}%";
+                            color: root.battery_pct <= 15 ? #ff8b8b : #8b96a9;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        if root.battery_pct < 0: Text {
+                            text: "AC";
+                            color: #8b96a9;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text { text: "CPU \{root.cpu_pct}%"; color: #8b96a9; font-size: 11px; vertical-alignment: center; }
+                        Text { text: "RAM \{root.mem_pct}%"; color: #8b96a9; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.clock_text; color: #edf1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.tray_open = !root.tray_open;
+                            root.tray_toggled(root.tray_open);
+                        }
+                    }
                 }
             }
         }
@@ -976,10 +1127,275 @@ export component MainWindow inherits Window {
                     overflow: elide;
                 }
                 Text {
+                    text: root.gpu_line;
+                    color: #39424f;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 14px; }
+                Text {
                     text: "REEL \{root.version}";
                     color: #39424f;
                     font-size: 11px;
                     vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Clicking outside the menu closes it. It starts under the header so the
+    // status chip keeps working while the menu is open.
+    if root.tray_open: Rectangle {
+        x: 0;
+        y: 74px;
+        width: parent.width;
+        height: parent.height - 74px;
+        background: transparent;
+        TouchArea {
+            clicked => {
+                root.tray_open = false;
+                root.tray_toggled(false);
+            }
+        }
+    }
+
+    if root.tray_open: Rectangle {
+        x: parent.width - 400px;
+        y: 84px;
+        width: 384px;
+        height: parent.height - 96px;
+        border-radius: 12px;
+        background: #0d1116;
+        border-width: 1px;
+        border-color: #2a3340;
+
+        // A click on empty menu space must not reach the close layer.
+        TouchArea { clicked => { } }
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                cross-axis-alignment: start;
+                VerticalLayout {
+                    spacing: 0px;
+                    Text { text: root.clock_text; color: #edf1f7; font-size: 30px; font-weight: 800; }
+                    Text { text: root.date_text + "  ·  UTC"; color: #5f6b7d; font-size: 11px; }
+                }
+                HorizontalLayout { horizontal-stretch: 1; }
+                ActionButton {
+                    label: "Close";
+                    small: true;
+                    clicked => {
+                        root.tray_open = false;
+                        root.tray_toggled(false);
+                    }
+                }
+            }
+
+            HairLine {}
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+
+                    SectionTitle { text: "NETWORK"; }
+                    if root.panel_status != "": Text {
+                        text: root.panel_status;
+                        color: #f0a500;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text { text: "Wi-Fi"; color: #edf1f7; font-size: 14px; width: 70px; }
+                        SignalBars { strength: root.wifi_strength; on: root.wifi_on; }
+                        Text { text: root.net_label; color: #8b96a9; font-size: 12px; horizontal-stretch: 1; overflow: elide; }
+                        Toggle { checked <=> root.wifi_on; toggled => { root.wifi_toggle(root.wifi_on); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text { text: "Bluetooth"; color: #edf1f7; font-size: 14px; width: 70px; }
+                        Text {
+                            text: root.bt_on ? "on" : "off";
+                            color: root.bt_on ? #3dd68c : #5f6b7d;
+                            font-size: 12px;
+                            horizontal-stretch: 1;
+                        }
+                        Toggle { checked <=> root.bt_on; toggled => { root.bt_toggle(root.bt_on); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text { text: "Address"; color: #5f6b7d; font-size: 12px; width: 70px; }
+                        Text {
+                            text: root.ip_text == "" ? "no address" : root.ip_text;
+                            color: #8b96a9;
+                            font-size: 12px;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    SectionTitle { text: "WI-FI NETWORKS"; }
+                    Rectangle {
+                        height: 132px;
+                        border-radius: 8px;
+                        background: #0a0c0f;
+                        border-width: 1px;
+                        border-color: #1d2530;
+                        if root.wifi_rows.length == 0: Text {
+                            text: root.wifi_on ? "No networks yet. Press Scan." : "Turn Wi-Fi on to scan.";
+                            color: #5f6b7d;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                            for row in root.wifi_rows: Rectangle {
+                                height: 34px;
+                                background: root.wifi_ssid == row.ssid ? #17202a : transparent;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    SignalBars { strength: row.strength; on: true; }
+                                    Text { text: row.ssid; color: #dfe5ee; font-size: 13px; horizontal-stretch: 1; overflow: elide; }
+                                    if row.active: Text { text: "connected"; color: #3dd68c; font-size: 10px; }
+                                    Text { text: row.detail; color: #5f6b7d; font-size: 10px; }
+                                }
+                                TouchArea { clicked => { root.wifi_ssid = row.ssid; } }
+                            }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Field {
+                            text <=> root.wifi_password;
+                            secret: true;
+                            placeholder: root.wifi_ssid == "" ? "Pick a network first" : "Password for " + root.wifi_ssid;
+                            horizontal-stretch: 1;
+                        }
+                        ActionButton {
+                            label: root.wifi_busy ? "Working" : "Connect";
+                            accent: true;
+                            small: true;
+                            clicked => { if !root.wifi_busy { root.wifi_connect(root.wifi_ssid, root.wifi_password); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ActionButton {
+                            label: "Scan";
+                            small: true;
+                            clicked => { root.wifi_busy = true; root.wifi_scan(); }
+                        }
+                        ActionButton {
+                            label: "Disconnect";
+                            small: true;
+                            clicked => { root.wifi_busy = true; root.wifi_disconnect(); }
+                        }
+                        ActionButton {
+                            label: "Forget";
+                            small: true;
+                            clicked => { root.wifi_busy = true; root.wifi_forget(); }
+                        }
+                        HorizontalLayout { horizontal-stretch: 1; }
+                    }
+
+                    SectionTitle { text: "BLUETOOTH DEVICES"; }
+                    Rectangle {
+                        height: root.bt_rows.length == 0 ? 44px : Math.min(146px, 48px * root.bt_rows.length);
+                        border-radius: 8px;
+                        background: #0a0c0f;
+                        border-width: 1px;
+                        border-color: #1d2530;
+                        if root.bt_rows.length == 0: Text {
+                            text: root.bt_on ? "No devices. Press Scan." : "Turn Bluetooth on to scan.";
+                            color: #5f6b7d;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                            for row in root.bt_rows: Rectangle {
+                                height: 48px;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    cross-axis-alignment: center;
+                                    VerticalLayout {
+                                        spacing: 1px;
+                                        Text { text: row.name; color: #dfe5ee; font-size: 12px; overflow: elide; }
+                                        Text { text: row.detail; color: #5f6b7d; font-size: 10px; }
+                                    }
+                                    HorizontalLayout { horizontal-stretch: 1; }
+                                    if !row.paired: ActionButton {
+                                        label: "Pair";
+                                        small: true;
+                                        clicked => { root.bt_busy = true; root.bt_pair(row.id); }
+                                    }
+                                    if row.paired: ActionButton {
+                                        label: row.connected ? "Disconnect" : "Connect";
+                                        small: true;
+                                        clicked => { root.bt_busy = true; root.bt_action(row.id, !row.connected); }
+                                    }
+                                }
+                            }
+                            }
+                        }
+                    }
+                    ActionButton {
+                        label: root.bt_busy ? "Working" : "Scan for devices";
+                        small: true;
+                        clicked => { root.bt_busy = true; root.bt_scan(); }
+                    }
+
+                    SectionTitle { text: "RESOURCES"; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text { text: "CPU"; color: #8b96a9; font-size: 12px; width: 46px; }
+                        Meter { pct: root.cpu_pct; horizontal-stretch: 1; }
+                        Text { text: "\{root.cpu_pct}%"; color: #edf1f7; font-size: 12px; width: 36px; horizontal-alignment: right; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text { text: "Memory"; color: #8b96a9; font-size: 12px; width: 46px; }
+                        Meter { pct: root.mem_pct; horizontal-stretch: 1; }
+                        Text { text: "\{root.mem_pct}%"; color: #edf1f7; font-size: 12px; width: 36px; horizontal-alignment: right; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "RAM"; color: #5f6b7d; font-size: 11px; width: 46px; }
+                        Text { text: root.mem_text; color: #8b96a9; font-size: 11px; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "Uptime"; color: #5f6b7d; font-size: 11px; width: 46px; }
+                        Text { text: root.uptime_text; color: #8b96a9; font-size: 11px; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "Battery"; color: #5f6b7d; font-size: 11px; width: 46px; }
+                        Text { text: root.battery_text; color: #8b96a9; font-size: 11px; horizontal-stretch: 1; }
+                    }
+                    HairLine {}
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ActionButton { label: "Save bug report"; small: true; clicked => { root.save_bug_report(); } }
+                        HorizontalLayout { horizontal-stretch: 1; }
+                        ActionButton { label: "Power off"; danger: true; small: true; clicked => { root.quit_app(); } }
+                    }
                 }
             }
         }

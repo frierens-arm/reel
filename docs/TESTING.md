@@ -109,6 +109,22 @@ The boot menu timeout is 2 s.
 3. Turn the community index URL on only if you trust the index. Extensions run
    as separate processes with a 10 s timeout and no settings.
 
+## Manual test: status menu, Wi-Fi and Bluetooth
+
+1. Click the status chip at the top right of the header. It shows the time,
+   battery, Wi-Fi, Bluetooth, CPU and memory.
+2. Turn Wi-Fi on, press **Scan**, pick your network, type the password and
+   press **Connect**. The line above the list shows the result.
+3. The address row shows the new IPv4 address. Open Library and press
+   **Refresh** to see files from a network share.
+4. Reboot. Reel joins the saved network without a click. **Forget** in the
+   status menu removes it again.
+5. Bluetooth: turn it on, press **Scan for devices**, then **Pair** on a
+   headset. **Connect** and **Disconnect** work on paired devices.
+6. Save a bug report: the Wi-Fi password is replaced by `set (hidden)`.
+   `reel-state/logs/` and `reel-state/reports/` hold the rest; there is no
+   shell on the image to run `nmcli` or `bluetoothctl` yourself.
+
 ## Manual test: compatibility fallback
 
 1. Boot normally and kill the player three times before it runs 20 seconds
