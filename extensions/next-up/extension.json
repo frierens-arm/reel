@@ -1,0 +1,9 @@
+{
+  "id": "next-up",
+  "name": "Next up",
+  "description": "Picks the next episode from the files you already have. No network.",
+  "category": "library",
+  "version": "1.0.0",
+  "entry": "./provider",
+  "permissions": []
+}

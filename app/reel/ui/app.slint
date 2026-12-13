@@ -1,0 +1,651 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+
+// Reel UI: one window, five views, no decoration. Drawn with the software
+// renderer so a broken GPU driver cannot stop the browser from starting.
+
+export struct MediaRow {
+    id: string,
+    title: string,
+    detail: string,
+    progress: int,
+}
+
+export struct ShareRow {
+    id: string,
+    name: string,
+    detail: string,
+    mounted: bool,
+}
+
+export struct ExtRow {
+    id: string,
+    name: string,
+    detail: string,
+    enabled: bool,
+    source: string,
+}
+
+component HairLine inherits Rectangle {
+    height: 1px;
+    background: #242c37;
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    in property <bool> danger: false;
+    in property <bool> small: false;
+    callback clicked();
+    height: small ? 32px : 40px;
+    min-width: small ? 76px : 108px;
+    border-radius: 8px;
+    background: accent ? #f0a500 : (danger ? #2a1416 : #1c232c);
+    border-width: 1px;
+    border-color: accent ? #f0a500 : (danger ? #7f2a2f : #2a3340);
+    Text {
+        text: root.label;
+        color: accent ? #151006 : (danger ? #ff9a9e : #e6ebf2);
+        font-size: small ? 13px : 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+    height: 38px;
+    border-radius: 8px;
+    background: active ? #f0a500 : transparent;
+    Text {
+        text: root.label;
+        color: active ? #151006 : #aeb9c9;
+        font-size: 15px;
+        font-weight: active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> secret: false;
+    height: 42px;
+    border-radius: 8px;
+    background: #0d1116;
+    border-width: 1px;
+    border-color: #2a3340;
+    TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text <=> root.text;
+        color: #edf1f7;
+        font-size: 15px;
+        vertical-alignment: center;
+    }
+    if root.text == "": Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.placeholder;
+        color: #5f6b7d;
+        font-size: 15px;
+        vertical-alignment: center;
+    }
+}
+
+component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled();
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: checked ? #f0a500 : #39424f;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        y: 3px;
+        x: root.checked ? 23px : 3px;
+        border-radius: 10px;
+        background: root.checked ? #151006 : #cfd6e1;
+    }
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 700;
+    color: #8b96a9;
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    height: hint == "" ? 52px : 66px;
+    HorizontalLayout {
+        spacing: 16px;
+        Text {
+            text: root.label;
+            color: #edf1f7;
+            font-size: 15px;
+            width: 210px;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.hint;
+                color: #5f6b7d;
+                font-size: 12px;
+                visible: root.hint != "";
+            }
+            @children
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Reel";
+    background: #0a0c0f;
+    default-font-size: 15px;
+
+    in-out property <int> view: 0;
+    in-out property <[MediaRow]> continue_items;
+    in-out property <[MediaRow]> library_items;
+    in-out property <[ShareRow]> shares;
+    in-out property <[ExtRow]> extensions;
+    in-out property <string> status;
+    in-out property <string> banner;
+    in-out property <string> gpu_line;
+    in-out property <string> version: "0.1.0";
+    in-out property <int> tab_count: 0;
+
+    // Settings mirrors.
+    in-out property <string> tmdb_key;
+    in-out property <string> trakt_client_id;
+    in-out property <string> trakt_token;
+    in-out property <string> anilist_user;
+    in-out property <string> mal_user;
+    in-out property <string> subtitle_font: "Sans";
+    in-out property <string> subtitle_size: "44";
+    in-out property <string> subtitle_color: "#FFFFFFFF";
+    in-out property <string> subtitle_outline: "2";
+    in-out property <string> audio_language;
+    in-out property <string> subtitle_language;
+    in-out property <bool> hwdec_off: false;
+    in-out property <bool> compat_force: false;
+    in-out property <string> sleep_minutes: "0";
+    in-out property <bool> sync_enabled: false;
+    in-out property <string> sync_kind: "webdav";
+    in-out property <string> sync_endpoint;
+    in-out property <string> sync_bucket;
+    in-out property <string> sync_prefix;
+    in-out property <string> sync_username;
+    in-out property <string> sync_password;
+    in-out property <string> sync_access_key;
+    in-out property <string> sync_secret_key;
+    in-out property <string> store_index;
+    in-out property <string> magnet;
+
+    // Share form.
+    in-out property <string> share_name;
+    in-out property <string> share_protocol: "smb";
+    in-out property <string> share_location;
+    in-out property <string> share_username;
+    in-out property <string> share_password;
+
+    callback nav(int);
+    callback play(string);
+    callback refresh_library();
+    callback add_share();
+    callback mount_share(string);
+    callback unmount_share(string);
+    callback remove_share(string);
+    callback toggle_ext(string);
+    callback refresh_store();
+    callback stream_magnet();
+    callback save_settings();
+    callback save_bug_report();
+    callback sync_now();
+    callback quit_app();
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 74px;
+            background: #0d1116;
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 9px;
+                    background: #f0a500;
+                    Text {
+                        text: "R";
+                        color: #151006;
+                        font-size: 23px;
+                        font-weight: 900;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: "REEL";
+                    color: #edf1f7;
+                    font-size: 22px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 26px; }
+                NavButton { width: 100px; label: "Home"; active: root.view == 0; clicked => { root.nav(0); } }
+                NavButton { width: 100px; label: "Library"; active: root.view == 1; clicked => { root.nav(1); } }
+                NavButton { width: 100px; label: "Shares"; active: root.view == 2; clicked => { root.nav(2); } }
+                NavButton { width: 100px; label: "Store"; active: root.view == 3; clicked => { root.nav(3); } }
+                NavButton { width: 100px; label: "Settings"; active: root.view == 4; clicked => { root.nav(4); } }
+                HorizontalLayout { horizontal-stretch: 1; }
+                Text {
+                    text: root.gpu_line;
+                    color: #5f6b7d;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Body
+        Rectangle {
+            vertical-stretch: 1;
+            background: #0a0c0f;
+            VerticalLayout {
+            if root.banner != "": Rectangle {
+                height: 40px;
+                background: #1a1206;
+                Text {
+                    x: 26px;
+                    height: 40px;
+                    text: root.banner;
+                    color: #f0a500;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // HOME
+            if root.view == 0: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 26px;
+                    spacing: 14px;
+                    SectionTitle { text: "CONTINUE WATCHING"; }
+                    if root.continue_items.length == 0: Text {
+                        text: "Nothing yet. Open Library, pick a file, and Reel remembers where you stop.";
+                        color: #8b96a9;
+                        font-size: 14px;
+                    }
+                    for row in root.continue_items: Rectangle {
+                        height: 64px;
+                        border-radius: 10px;
+                        background: #12161c;
+                        border-width: 1px;
+                        border-color: #1d2530;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 14px;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 17px;
+                                background: #1a1206;
+                                Text {
+                                    text: "▶";
+                                    color: #f0a500;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                cross-axis-alignment: center;
+                                spacing: 2px;
+                                Text { text: row.title; color: #edf1f7; font-size: 15px; font-weight: 600; }
+                                Text { text: row.detail; color: #7d899b; font-size: 12px; }
+                            }
+                            HorizontalLayout { horizontal-stretch: 1; }
+                            ActionButton { label: "Resume"; accent: true; small: true; clicked => { root.play(row.id); } }
+                        }
+                        TouchArea { clicked => { root.play(row.id); } }
+                    }
+
+                    Rectangle { height: 8px; }
+                    SectionTitle { text: "RECENTLY ADDED"; }
+                    if root.library_items.length == 0: Text {
+                        text: "No video files found. Mount a disk or a network share, then press Refresh.";
+                        color: #8b96a9;
+                        font-size: 14px;
+                    }
+                    for row in root.library_items: Rectangle {
+                        height: 54px;
+                        border-radius: 10px;
+                        background: #12161c;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            cross-axis-alignment: center;
+                            Text { text: row.title; color: #dfe5ee; font-size: 14px; vertical-alignment: center; }
+                            HorizontalLayout { horizontal-stretch: 1; }
+                            Text { text: row.detail; color: #5f6b7d; font-size: 12px; vertical-alignment: center; }
+                        }
+                        TouchArea { clicked => { root.play(row.id); } }
+                    }
+                }
+            }
+
+            // LIBRARY
+            if root.view == 1: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 26px;
+                spacing: 12px;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    SectionTitle { text: "LIBRARY"; vertical-alignment: center; }
+                    HorizontalLayout { horizontal-stretch: 1; }
+                    Text {
+                        text: root.tab_count == 1 ? "1 title" : "\{root.tab_count} titles";
+                        color: #5f6b7d;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    ActionButton { label: "Refresh"; small: true; clicked => { root.refresh_library(); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field { text <=> root.magnet; placeholder: "Magnet link or .torrent URL (streams into RAM)"; horizontal-stretch: 1; }
+                    ActionButton { label: "Stream"; accent: true; clicked => { root.stream_magnet(); } }
+                }
+                HairLine {}
+                ListView {
+                    vertical-stretch: 1;
+                    for row[idx] in root.library_items: Rectangle {
+                        height: 58px;
+                        background: Math.mod(idx, 2) == 0 ? #0f1319 : #0c1015;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 30px; height: 30px; border-radius: 7px; background: #161d26;
+                                Text { text: "▸"; color: #f0a500; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                cross-axis-alignment: center;
+                                spacing: 2px;
+                                Text { text: row.title; color: #edf1f7; font-size: 15px; }
+                                Text { text: row.detail; color: #5f6b7d; font-size: 12px; overflow: elide; }
+                            }
+                            HorizontalLayout { horizontal-stretch: 1; }
+                            if row.progress > 0: Text { text: "\{row.progress}%"; color: #f0a500; font-size: 12px; vertical-alignment: center; }
+                            ActionButton { label: "Play"; accent: true; small: true; clicked => { root.play(row.id); } }
+                        }
+                        TouchArea { clicked => { root.play(row.id); } }
+                    }
+                }
+            }
+
+            // SHARES
+            if root.view == 2: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 26px;
+                spacing: 12px;
+                SectionTitle { text: "NETWORK SHARES"; }
+                Text {
+                    text: "Reel mounts shares read-only. SMB, NFS, SFTP, FTP and WebDAV are supported.";
+                    color: #8b96a9;
+                    font-size: 13px;
+                }
+                Rectangle {
+                    border-radius: 12px;
+                    background: #0f1319;
+                    border-width: 1px;
+                    border-color: #1d2530;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field { text <=> root.share_name; placeholder: "Name"; horizontal-stretch: 1; }
+                            Field { text <=> root.share_protocol; placeholder: "Protocol: smb, nfs, sftp, ftp, webdav"; horizontal-stretch: 1; }
+                            Field { text <=> root.share_location; placeholder: "Server or URL"; horizontal-stretch: 2; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field { text <=> root.share_username; placeholder: "User (optional)"; horizontal-stretch: 1; }
+                            Field { text <=> root.share_password; placeholder: "Password (optional)"; horizontal-stretch: 1; }
+                            ActionButton { label: "Add share"; accent: true; clicked => { root.add_share(); } }
+                        }
+                    }
+                }
+                if root.shares.length == 0: Text { text: "No shares yet."; color: #5f6b7d; font-size: 14px; }
+                for row in root.shares: Rectangle {
+                    height: 62px;
+                    border-radius: 10px;
+                    background: #12161c;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 8px; height: 8px; border-radius: 4px;
+                            background: row.mounted ? #3dd68c : #39424f;
+                        }
+                        VerticalLayout {
+                            cross-axis-alignment: center;
+                            Text { text: row.name; color: #edf1f7; font-size: 15px; }
+                            Text { text: row.detail; color: #5f6b7d; font-size: 12px; }
+                        }
+                        HorizontalLayout { horizontal-stretch: 1; }
+                        ActionButton {
+                            label: row.mounted ? "Unmount" : "Mount";
+                            small: true;
+                            clicked => { row.mounted ? root.unmount_share(row.id) : root.mount_share(row.id); }
+                        }
+                        ActionButton { label: "Remove"; danger: true; small: true; clicked => { root.remove_share(row.id); } }
+                    }
+                }
+            }
+
+            // STORE
+            if root.view == 3: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 26px;
+                spacing: 12px;
+                SectionTitle { text: "EXTENSION STORE"; }
+                Text {
+                    text: "Reel ships no content sources. Extensions run in a separate process and get only the data you pick. Turn on the curated list, or add a community index.";
+                    color: #8b96a9;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Field { text <=> root.store_index; placeholder: "Community index URL (optional)"; horizontal-stretch: 1; }
+                    ActionButton { label: "Refresh"; clicked => { root.refresh_store(); } }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 10px;
+                        for row in root.extensions: Rectangle {
+                            height: 76px;
+                            border-radius: 10px;
+                            background: #12161c;
+                            border-width: 1px;
+                            border-color: #1d2530;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                cross-axis-alignment: center;
+                                VerticalLayout {
+                                    cross-axis-alignment: center;
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: row.name; color: #edf1f7; font-size: 15px; font-weight: 600; }
+                                        Rectangle {
+                                            width: 58px; height: 18px; border-radius: 9px; background: #1b232d;
+                                            Text { text: row.source; color: #8b96a9; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Text { text: row.detail; color: #6f7b8d; font-size: 12px; overflow: elide; }
+                                }
+                                HorizontalLayout { horizontal-stretch: 1; }
+                                ActionButton { label: "Settings"; small: true; clicked => { root.nav(4); } }
+                                Toggle { checked: row.enabled; toggled => { root.toggle_ext(row.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SETTINGS
+            if root.view == 4: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 26px;
+                    spacing: 10px;
+                    SectionTitle { text: "METADATA"; }
+                    SettingRow { label: "TMDB API key"; hint: "For films and TV. Get a free key at themoviedb.org. It stays on this stick.";
+                        Field { text <=> root.tmdb_key; placeholder: "TMDB v3 key (optional)"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "Trakt client ID"; hint: "Next to the MyAnimeList sync.";
+                        Field { text <=> root.trakt_client_id; placeholder: "Trakt client id"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "Trakt token";
+                        Field { text <=> root.trakt_token; placeholder: "Trakt access token"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "AniList user";
+                        Field { text <=> root.anilist_user; placeholder: "AniList user name"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "MyAnimeList user";
+                        Field { text <=> root.mal_user; placeholder: "MAL user name"; horizontal-stretch: 1; }
+                    }
+
+                    Rectangle { height: 6px; }
+                    SectionTitle { text: "PLAYER"; }
+                    SettingRow { label: "Subtitle font"; hint: "Name of a font installed in Reel, for example Sans or DejaVu Sans.";
+                        Field { text <=> root.subtitle_font; placeholder: "Sans"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "Subtitle size";
+                        Field { text <=> root.subtitle_size; placeholder: "44"; width: 120px; }
+                    }
+                    SettingRow { label: "Subtitle color"; hint: "#RRGGBBAA, for example #FFFFFFFF.";
+                        Field { text <=> root.subtitle_color; placeholder: "#FFFFFFFF"; width: 220px; }
+                    }
+                    SettingRow { label: "Outline";
+                        Field { text <=> root.subtitle_outline; placeholder: "2"; width: 100px; }
+                    }
+                    SettingRow { label: "Audio language"; hint: "mpv language codes, for example jpn,eng.";
+                        Field { text <=> root.audio_language; placeholder: "jpn,eng"; width: 220px; }
+                    }
+                    SettingRow { label: "Subtitle language";
+                        Field { text <=> root.subtitle_language; placeholder: "eng"; width: 220px; }
+                    }
+                    SettingRow { label: "Sleep timer"; hint: "Minutes. 0 turns it off. It starts when a video starts.";
+                        Field { text <=> root.sleep_minutes; placeholder: "0"; width: 100px; }
+                    }
+                    SettingRow { label: "Software decoding"; hint: "Same as Compatibility mode, for every boot.";
+                        hw := Toggle { checked: root.hwdec_off; toggled => { root.hwdec_off = hw.checked; } }
+                    }
+
+                    Rectangle { height: 6px; }
+                    SectionTitle { text: "RESUME ANYWHERE"; }
+                    SettingRow { label: "Sync watch state"; hint: "Optional. Your own WebDAV folder or S3 bucket. No paid service.";
+                        sy := Toggle { checked: root.sync_enabled; toggled => { root.sync_enabled = sy.checked; } }
+                    }
+                    SettingRow { label: "Kind"; hint: "webdav or s3";
+                        Field { text <=> root.sync_kind; placeholder: "webdav"; width: 160px; }
+                    }
+                    SettingRow { label: "Endpoint";
+                        Field { text <=> root.sync_endpoint; placeholder: "https://dav.example.net/reel"; horizontal-stretch: 1; }
+                    }
+                    SettingRow { label: "Bucket / prefix";
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field { text <=> root.sync_bucket; placeholder: "bucket"; width: 220px; }
+                            Field { text <=> root.sync_prefix; placeholder: "reel/state.json"; horizontal-stretch: 1; }
+                        }
+                    }
+                    SettingRow { label: "WebDAV user";
+                        Field { text <=> root.sync_username; placeholder: "user"; width: 240px; }
+                    }
+                    SettingRow { label: "WebDAV password";
+                        Field { text <=> root.sync_password; placeholder: "password"; width: 240px; }
+                    }
+                    SettingRow { label: "S3 access key";
+                        Field { text <=> root.sync_access_key; placeholder: "access key"; width: 280px; }
+                    }
+                    SettingRow { label: "S3 secret key";
+                        Field { text <=> root.sync_secret_key; placeholder: "secret key"; width: 280px; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        ActionButton { label: "Save settings"; accent: true; clicked => { root.save_settings(); } }
+                        ActionButton { label: "Sync now"; clicked => { root.sync_now(); } }
+                        ActionButton { label: "Save bug report"; clicked => { root.save_bug_report(); } }
+                        HorizontalLayout { horizontal-stretch: 1; }
+                        ActionButton { label: "Quit Reel"; danger: true; clicked => { root.quit_app(); } }
+                    }
+                }
+            }
+            }
+        }
+
+        // Status bar
+        Rectangle {
+            height: 30px;
+            background: #0d1116;
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                Text {
+                    text: root.status;
+                    color: #8b96a9;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: "REEL \{root.version}";
+                    color: #39424f;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

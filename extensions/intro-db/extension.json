@@ -1,0 +1,9 @@
+{
+  "id": "intro-db",
+  "name": "Intro database",
+  "description": "Skips anime openings and endings with public AniSkip timings.",
+  "category": "playback",
+  "version": "1.0.0",
+  "entry": "./provider",
+  "permissions": ["network:aniskip.com"]
+}

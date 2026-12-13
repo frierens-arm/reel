@@ -1,0 +1,51 @@
+#!/bin/sh
+# Reel extension: AniSkip intro/outro timings.
+# Input: {"action":"...","payload":{"mal_id":N,"episode":N,"duration":SECONDS}}
+# Output: {"intervals":[{"start":SECONDS,"end":SECONDS}]}
+# No logs, no keys. The request is one JSON value on stdin.
+
+input=$(cat)
+
+mal=$(printf '%s' "$input" | sed -n 's/.*"mal_id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+episode=$(printf '%s' "$input" | sed -n 's/.*"episode"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+duration=$(printf '%s' "$input" | sed -n 's/.*"duration"[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+
+case "$mal" in
+    ''|*[!0-9]*) printf '{"intervals":[]}\n'; exit 0 ;;
+esac
+case "$episode" in
+    ''|*[!0-9]*) episode=1 ;;
+esac
+case "$duration" in
+    ''|*[!0-9.]*) duration=0 ;;
+esac
+
+body=$(curl -fsS -m 8 --max-filesize 1048576 \
+    "https://api.aniskip.com/v2/skip-times/$mal/$episode?types=op&types=ed&episodeLength=$duration" \
+    2>/dev/null) || body=""
+
+# AniSkip answers with camelCase interval objects. Accept snake_case too, so a
+# future API change does not break the extension silently.
+tmp="${TMPDIR:-/tmp}/reel-aniskip-$$"
+printf '%s' "$body" | tr '}' '\n' | while IFS= read -r chunk; do
+    start=$(printf '%s' "$chunk" | sed -n 's/.*"start[_-]\{0,1\}[Tt]ime"[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p')
+    end=$(printf '%s' "$chunk" | sed -n 's/.*"end[_-]\{0,1\}[Tt]ime"[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p')
+    if [ -n "$start" ] && [ -n "$end" ]; then
+        printf '%s %s\n' "$start" "$end"
+    fi
+done > "$tmp"
+
+printf '{"intervals":['
+first=1
+while read -r start end; do
+    [ -n "$start" ] || continue
+    [ -n "$end" ] || continue
+    if [ "$first" -eq 1 ]; then
+        first=0
+    else
+        printf ','
+    fi
+    printf '{"start":%s,"end":%s}' "$start" "$end"
+done < "$tmp"
+rm -f "$tmp"
+printf ']}\n'

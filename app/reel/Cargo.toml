@@ -1,0 +1,29 @@
+[package]
+name = "reel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Reel: the player of the Reel live OS"
+
+[[bin]]
+name = "reel"
+path = "src/main.rs"
+
+[[bin]]
+name = "reel-ext-host"
+path = "src/bin/ext_host.rs"
+
+[dependencies]
+slint = { version = "1.13", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18"] }
+# Turns on fontique's fontconfig dlopen support so the build needs no
+# fontconfig headers and cross-compiles cleanly. The image ships libfontconfig.
+fontique = { version = "0.12", default-features = false, features = ["std", "system", "fontconfig-dlopen"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+sha2 = "0.10"
+hmac = "0.12"
+
+[build-dependencies]
+slint-build = "1.13"

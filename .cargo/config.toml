@@ -1,0 +1,3 @@
+[build]
+# Keep the workspace target directory at the top level.
+target-dir = "target"

@@ -1,0 +1,58 @@
+#!/bin/sh
+# Reel extension: next episode from the files the user already has.
+# Input: {"action":"...","payload":{"items":[{"id","show","season","episode"}],
+#                                   "current":{"show","season","episode"}}}
+# Output: {"next":{"id":"..."}} or {"next":null}
+# No network, no logs.
+
+input=$(cat)
+
+current=$(printf '%s' "$input" | sed -n 's/.*"current"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p' | head -n 1)
+cur_show=$(printf '%s' "$current" | sed -n 's/.*"show"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+cur_season=$(printf '%s' "$current" | sed -n 's/.*"season"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+cur_episode=$(printf '%s' "$current" | sed -n 's/.*"episode"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+[ -n "$cur_season" ] || cur_season=0
+[ -n "$cur_episode" ] || cur_episode=0
+
+items=$(printf '%s' "$input" \
+    | sed -n 's/.*"items"[[:space:]]*:[[:space:]]*\[\(.*\)\].*/\1/p' \
+    | sed 's/},{/}\
+{/g')
+
+best_id=""
+best_season=999999
+best_episode=999999
+
+while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    show=$(printf '%s' "$item" | sed -n 's/.*"show"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    season=$(printf '%s' "$item" | sed -n 's/.*"season"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    episode=$(printf '%s' "$item" | sed -n 's/.*"episode"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    id=$(printf '%s' "$item" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$show" ] || continue
+    [ -n "$season" ] || continue
+    [ -n "$episode" ] || continue
+    [ -n "$id" ] || continue
+    [ "$show" = "$cur_show" ] || continue
+
+    later=$(awk -v s="$season" -v e="$episode" -v cs="$cur_season" -v ce="$cur_episode" \
+        'BEGIN { exit !((s + 0 > cs + 0) || (s + 0 == cs + 0 && e + 0 > ce + 0)) }' && echo yes || echo no)
+    [ "$later" = "yes" ] || continue
+
+    nearer=$(awk -v s="$season" -v e="$episode" -v bs="$best_season" -v be="$best_episode" \
+        'BEGIN { exit !((s + 0 < bs + 0) || (s + 0 == bs + 0 && e + 0 < be + 0)) }' && echo yes || echo no)
+    if [ "$nearer" = "yes" ]; then
+        best_id=$id
+        best_season=$season
+        best_episode=$episode
+    fi
+done <<EOF
+$items
+EOF
+
+if [ -z "$best_id" ]; then
+    printf '{"next":null}\n'
+else
+    escaped=$(printf '%s' "$best_id" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    printf '{"next":{"id":"%s"}}\n' "$escaped"
+fi

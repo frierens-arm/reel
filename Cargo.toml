@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["app/reel", "app/reel-flasher"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["Reel contributors"]
+repository = "https://github.com/frierens-arm/reel"
+rust-version = "1.85"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
