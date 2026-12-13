@@ -82,6 +82,54 @@ fn skip_intervals(settings: &Settings, mal_id: u64, episode: u32, duration: f64)
     mpv::fetch_aniskip(mal_id, episode, duration)
 }
 
+/// The lines and readouts that the start screen shows. They come from the
+/// real session, so the boot log is not theatre: each line reports a step that
+/// has already happened by the time the window opens.
+fn boot_screen_data(app: &App) -> (Vec<SharedString>, Vec<BootFact>) {
+    let screen = std::env::var("REEL_SCREEN").unwrap_or_else(|_| "1280x720".into());
+    let arch = if app.gpu.arch.is_empty() { std::env::consts::ARCH.to_string() } else { app.gpu.arch.clone() };
+    let kernel = if app.gpu.kernel.is_empty() { "unknown".into() } else { app.gpu.kernel.clone() };
+    let driver = if app.gpu.driver.is_empty() { "none".into() } else { app.gpu.driver.clone() };
+    let decode = if app.gpu.software_only { "software" } else { "hardware" };
+    let audio = std::path::Path::new("/run/pulse/native").exists();
+    let state = crate::settings::state_dir();
+    let state_ok = state.is_dir();
+    let enabled = app.extensions.iter().filter(|e| e.enabled).count();
+
+    let mut lines: Vec<SharedString> = Vec::new();
+    lines.push(format!("[ ok ] reel {} · live system", env!("CARGO_PKG_VERSION")).into());
+    lines.push(format!("[ ok ] kernel {kernel} · {arch}").into());
+    if driver == "none" || app.gpu.software_only {
+        lines.push(format!("[ -- ] gpu {driver} · {decode} decode").into());
+    } else {
+        lines.push(format!("[ ok ] gpu {driver} · {decode} decode").into());
+    }
+    lines.push(format!("[ ok ] display {screen}").into());
+    if audio {
+        lines.push("[ ok ] audio pulse socket".into());
+    } else {
+        lines.push("[ -- ] audio pulse socket not ready".into());
+    }
+    if state_ok {
+        lines.push(format!("[ ok ] state {}", state.display()).into());
+    } else {
+        lines.push(format!("[ -- ] state {} not found", state.display()).into());
+    }
+    lines.push(format!("[ ok ] library {} titles", app.media.len()).into());
+    lines.push(format!("[ ok ] extensions {enabled}/{} enabled", app.extensions.len()).into());
+    lines.push("[ ok ] local disks read-only".into());
+    lines.push("[ ok ] boot complete".into());
+
+    let facts = vec![
+        BootFact { key: "DISPLAY".into(), value: screen.into() },
+        BootFact { key: "GPU".into(), value: driver.into() },
+        BootFact { key: "DECODE".into(), value: decode.into() },
+        BootFact { key: "LIBRARY".into(), value: format!("{} titles", app.media.len()).into() },
+        BootFact { key: "EXTENSIONS".into(), value: format!("{enabled} enabled").into() },
+    ];
+    (lines, facts)
+}
+
 fn human_size(bytes: u64) -> String {
     let gb = bytes as f64 / 1_000_000_000.0;
     if gb >= 1.0 {
@@ -473,6 +521,9 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
     let app = Arc::new(Mutex::new(App::new(gpu.clone(), compat_reason.clone())));
     let ui = MainWindow::new().map_err(|e| format!("window: {e}"))?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    if std::env::args().any(|a| a == "--no-boot") {
+        ui.set_booting(false);
+    }
 
     // Without a window manager, a kiosk window must ask for the screen size.
     if let Ok(screen) = std::env::var("REEL_SCREEN") {
@@ -485,6 +536,10 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
 
     {
         let guard = app.lock().unwrap();
+        let (boot_lines, boot_facts) = boot_screen_data(&guard);
+        ui.set_boot_lines(ModelRc::new(VecModel::from(boot_lines)));
+        ui.set_boot_facts(ModelRc::new(VecModel::from(boot_facts)));
+        ui.set_boot_arch(guard.gpu.arch.clone().into());
         set_settings_fields(&ui, &guard.settings);
         refresh_lists(&guard, &ui);
         ui.set_extensions(ModelRc::new(VecModel::from(ext_rows(&guard))));

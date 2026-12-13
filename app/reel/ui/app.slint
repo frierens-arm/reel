@@ -25,6 +25,11 @@ export struct ExtRow {
     source: string,
 }
 
+export struct BootFact {
+    key: string,
+    value: string,
+}
+
 component HairLine inherits Rectangle {
     height: 1px;
     background: #242c37;
@@ -133,6 +138,333 @@ component SectionTitle inherits Text {
     color: #8b96a9;
 }
 
+// The start screen. It replays a boot log in a terminal, then shows the Reel
+// wordmark with a short glitch, like a science-fiction terminal. Timers drive
+// every step, so it also works on a machine with no clock hooks.
+component BootScreen inherits Rectangle {
+    in property <[string]> lines;
+    in property <[BootFact]> facts;
+    in property <string> version: "";
+    in property <string> arch: "";
+    callback finished();
+
+    property <string> boot_log: "";
+    property <int> shown: 0;
+    property <int> stage: 0;      // 0 log, 1 title, 2 glitch, 3 border, 4 fade
+    property <int> hold: 0;
+    property <int> tick: 0;
+    property <float> alpha: 1;
+    property <int> pct: stage > 0 || lines.length == 0 ? 100 : shown * 100 / lines.length;
+
+    background: @linear-gradient(165deg, #04070a 0%, #061016 58%, #05080a 100%);
+    opacity: alpha;
+    animate opacity { duration: 280ms; }
+
+    function skip() {
+        if (stage < 4) {
+            stage = 4;
+            alpha = 0;
+        }
+    }
+
+    Timer {
+        interval: 40ms;
+        running: stage < 4;
+        triggered => {
+            tick = tick + 1;
+            if (stage == 0) {
+                if (shown < lines.length && Math.mod(tick, 2) == 0) {
+                    boot_log = boot_log + lines[shown] + "\n";
+                    shown = shown + 1;
+                }
+                if (shown >= lines.length) {
+                    hold = hold + 1;
+                    if (hold > 6) {
+                        stage = 1;
+                        hold = 0;
+                    }
+                }
+            } else if (stage == 1) {
+                hold = hold + 1;
+                if (hold > 8) {
+                    stage = 2;
+                    hold = 0;
+                }
+            } else if (stage == 2) {
+                hold = hold + 1;
+                if (hold > 12) {
+                    stage = 3;
+                    hold = 0;
+                }
+            } else {
+                hold = hold + 1;
+                if (hold > 13) {
+                    stage = 4;
+                    alpha = 0;
+                    hold = 0;
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 330ms;
+        running: stage == 4;
+        triggered => { finished(); }
+    }
+
+    // Faint technical grid.
+    for i in 21: Rectangle {
+        x: i * 64px;
+        width: 1px;
+        height: parent.height;
+        background: #ffffff05;
+    }
+    for i in 12: Rectangle {
+        y: i * 60px;
+        width: parent.width;
+        height: 1px;
+        background: #ffffff04;
+    }
+
+    // Console chrome. It fades away when the wordmark takes over.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        opacity: stage == 0 ? 1 : 0;
+        animate opacity { duration: 260ms; }
+
+        Rectangle {
+            x: 48px; y: 34px; width: 30px; height: 30px; border-radius: 7px;
+            background: #f0a500;
+            Text {
+                text: "R"; color: #100b03; font-size: 19px; font-weight: 900;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 90px; y: 32px; height: 34px;
+            text: "REEL"; color: #f2f5f8; font-size: 19px; font-weight: 900;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 160px; y: 32px; height: 34px;
+            text: "BOOT SEQUENCE"; color: #7f9a8b;
+            font-family: "DejaVu Sans Mono"; font-size: 11px; vertical-alignment: center;
+        }
+        Text {
+            x: parent.width - 320px; y: 32px; width: 272px; height: 34px;
+            text: "v" + version + "  ·  " + arch;
+            color: #66786f; font-family: "DejaVu Sans Mono"; font-size: 11px;
+            horizontal-alignment: right; vertical-alignment: center;
+        }
+        Rectangle { x: 48px; y: 82px; width: parent.width - 96px; height: 1px; background: #17231d; }
+
+        Text {
+            x: 48px; y: 132px;
+            text: "SYSTEM LOG"; color: #6f8579;
+            font-family: "DejaVu Sans Mono"; font-size: 10px;
+        }
+        Text {
+            x: 48px; y: 156px;
+            width: parent.width * 0.52;
+            height: parent.height - 300px;
+            text: boot_log;
+            color: #aec9ba;
+            font-family: "DejaVu Sans Mono"; font-size: 14px;
+            vertical-alignment: bottom;
+            wrap: no-wrap;
+        }
+        Rectangle {
+            x: 48px; y: parent.height - 128px; width: 9px; height: 15px;
+            background: #f0a500;
+            opacity: Math.mod(tick, 14) < 8 ? 1 : 0;
+        }
+        Text {
+            x: 65px; y: parent.height - 130px;
+            text: "reel@live:~# starting player";
+            color: #5d7167; font-family: "DejaVu Sans Mono"; font-size: 11px;
+        }
+
+        Text {
+            x: parent.width - parent.width * 0.34 - 48px; y: 132px;
+            text: "SYSTEM"; color: #6f8579;
+            font-family: "DejaVu Sans Mono"; font-size: 10px;
+        }
+        VerticalLayout {
+            x: parent.width - parent.width * 0.34 - 48px; y: 160px;
+            width: parent.width * 0.34;
+            spacing: 0px;
+            for fact in facts: HorizontalLayout {
+                height: 30px;
+                spacing: 12px;
+                Text {
+                    width: 96px;
+                    text: fact.key; color: #62766b;
+                    font-family: "DejaVu Sans Mono"; font-size: 10px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: fact.value; color: #d9e2dc;
+                    font-family: "DejaVu Sans Mono"; font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Text {
+            x: parent.width - parent.width * 0.34 - 48px; y: parent.height * 0.58;
+            text: "BOOT PROGRESS"; color: #6f8579;
+            font-family: "DejaVu Sans Mono"; font-size: 10px;
+        }
+        Text {
+            x: parent.width - parent.width * 0.34 - 48px; y: parent.height * 0.58 + 18px;
+            text: "\{pct}%";
+            color: #f0a500; font-family: "DejaVu Sans Mono"; font-size: 46px; font-weight: 700;
+        }
+        Rectangle {
+            x: parent.width - parent.width * 0.34 - 48px; y: parent.height * 0.58 + 84px;
+            width: parent.width * 0.34; height: 4px;
+            background: #1a2620;
+            Rectangle {
+                width: parent.width * (pct / 100.0);
+                height: 4px;
+                background: @linear-gradient(90deg, #f0a500 0%, #ffd166 100%);
+            }
+        }
+        Text {
+            x: parent.width - parent.width * 0.34 - 48px; y: parent.height * 0.58 + 96px;
+            text: "MODULES \{shown}/\{lines.length}  ·  MEDIA READ-ONLY";
+            color: #4d6056; font-family: "DejaVu Sans Mono"; font-size: 10px;
+        }
+
+        Text {
+            x: 48px; y: parent.height - 44px;
+            text: "NO CONTENT  ·  NO TELEMETRY  ·  STATE ON THE STICK";
+            color: #405249; font-family: "DejaVu Sans Mono"; font-size: 10px;
+        }
+        Text {
+            x: parent.width - 300px; y: parent.height - 44px; width: 252px;
+            text: "CLICK TO SKIP"; color: #405249;
+            font-family: "DejaVu Sans Mono"; font-size: 10px; horizontal-alignment: right;
+        }
+    }
+
+    // A slow scan band. It is very faint and gives the black some movement.
+    Rectangle {
+        width: parent.width; height: 150px;
+        y: Math.mod(tick, 60) * 16px - 160px;
+        background: @linear-gradient(180deg, #f0a50000 0%, #f0a5000a 50%, #f0a50000 100%);
+    }
+
+    // The wordmark, with split top and bottom copies during the glitch.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        opacity: stage >= 1 ? 1 : 0;
+        animate opacity { duration: 260ms; }
+        visible: stage >= 1;
+
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 640px; height: 210px;
+                    background: transparent;
+
+                    Text {
+                        x: 20px; y: 6px; width: 600px; height: 130px;
+                        text: "REEL"; color: #f0a500;
+                        font-size: 104px; font-weight: 900;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: 24px; y: 142px; width: 592px; height: 3px;
+                        background: #f0a500;
+                        visible: stage != 3;
+                    }
+                    Text {
+                        x: 20px; y: 150px; width: 600px; height: 24px;
+                        text: "LIVE CINEMA SYSTEM";
+                        color: #93a79b;
+                        font-family: "DejaVu Sans Mono"; font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        x: 20px; y: 176px; width: 600px; height: 18px;
+                        text: "v" + version + "  ·  " + arch;
+                        color: #4f6157;
+                        font-family: "DejaVu Sans Mono"; font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+
+                    // Top half of the glitch.
+                    Rectangle {
+                        x: 20px; y: 6px; width: 600px; height: 58px;
+                        clip: true;
+                        visible: stage == 2;
+                        Text {
+                            x: Math.mod(tick, 2) == 0 ? 7px : -7px;
+                            y: 0; width: 600px; height: 130px;
+                            text: "REEL"; color: #7be8c8;
+                            opacity: 0.55;
+                            font-size: 104px; font-weight: 900;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    // Bottom half.
+                    Rectangle {
+                        x: 20px; y: 78px; width: 600px; height: 58px;
+                        clip: true;
+                        visible: stage == 2;
+                        Text {
+                            x: Math.mod(tick, 2) == 0 ? -9px : 9px;
+                            y: -72px; width: 600px; height: 130px;
+                            text: "REEL"; color: #ffffff;
+                            opacity: 0.3;
+                            font-size: 104px; font-weight: 900;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width; height: parent.height;
+                        border-width: 3px; border-color: #f0a500;
+                        background: transparent;
+                        visible: stage == 3;
+                    }
+                }
+            }
+        }
+    }
+
+    // Corner brackets, like a camera viewfinder.
+    Rectangle { x: 26px; y: 24px; width: 28px; height: 2px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: 26px; y: 24px; width: 2px; height: 28px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: parent.width - 54px; y: 24px; width: 28px; height: 2px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: parent.width - 28px; y: 24px; width: 2px; height: 28px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: 26px; y: parent.height - 26px; width: 28px; height: 2px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: 26px; y: parent.height - 52px; width: 2px; height: 28px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: parent.width - 54px; y: parent.height - 26px; width: 28px; height: 2px; background: #f0a500; opacity: 0.22; }
+    Rectangle { x: parent.width - 28px; y: parent.height - 52px; width: 2px; height: 28px; background: #f0a500; opacity: 0.22; }
+
+    // CRT lines over everything.
+    for i in 60: Rectangle {
+        y: i * 12px;
+        width: parent.width;
+        height: 1px;
+        background: #00000024;
+    }
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { skip(); }
+    }
+}
+
 component SettingRow inherits Rectangle {
     in property <string> label;
     in property <string> hint;
@@ -174,6 +506,10 @@ export component MainWindow inherits Window {
     in-out property <string> gpu_line;
     in-out property <string> version: "0.1.0";
     in-out property <int> tab_count: 0;
+    in-out property <bool> booting: true;
+    in-out property <[string]> boot_lines;
+    in-out property <[BootFact]> boot_facts;
+    in-out property <string> boot_arch;
 
     // Settings mirrors.
     in-out property <string> tmdb_key;
@@ -647,5 +983,17 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.booting: BootScreen {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        lines: root.boot_lines;
+        facts: root.boot_facts;
+        version: root.version;
+        arch: root.boot_arch;
+        finished => { root.booting = false; }
     }
 }

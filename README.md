@@ -20,12 +20,20 @@ it does not phone home.
 
 ![Reel home screen in QEMU](docs/screenshot-x86-home.png)
 
+At start, Reel types a live boot log, then shows the wordmark with a short
+glitch before Home:
+
+![Reel boot screen in QEMU](docs/screenshot-x86-boot.png)
+
 Reel is inspired by [Mio](https://github.com/heyngra/Mio). Reel is new code
 under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 
 ## What works
 
 - **Live boot on x86_64 and arm64**, UEFI, from one code base.
+- **Boot screen.** A live boot log types on screen, then the Reel wordmark with
+  a short glitch, then Home. The console shows a short card before graphics
+  start, so the whole boot has one look.
 - **Films, TV and anime** in the same library. TMDB supplies film and TV
   metadata; AniList and MyAnimeList serve anime.
 - **Resume anywhere.** Position, episode and list are saved to one small file on

@@ -20,6 +20,12 @@ export REEL_STATE_DIR="$STATE"
 export REEL_LIVE=1
 export LANG=C.UTF-8
 chmod 700 /run/reel 2>/dev/null || true
+
+# A short console card covers the seconds before X starts. ASCII only: the
+# virtual console charset is not guaranteed to be UTF-8 at this point.
+if [ -w /dev/tty1 ]; then
+    printf '\033[?25l\033[H\033[2J\n\n   \033[1;33mR E E L\033[0m\n   \033[2mlive cinema system\033[0m\n\n   \033[33m[..]\033[0m starting display\n' > /dev/tty1
+fi
 # Wait for the kernel and udev to expose the GPU and input devices. A slow
 # USB or MMC device must not make Xorg fail once and count a false failure.
 udevadm settle --timeout=5 2>/dev/null || true
@@ -95,6 +101,7 @@ while :; do
         echo "$fails" > "$STATE/failures"
         echo "$reason" > "$STATE/last-failure"
         if [ "$soft" = 1 ]; then
+            printf '\033[?25h' > /dev/tty1 2>/dev/null || true
             echo "Reel: Compatibility mode. $reason" > /dev/tty1 2>/dev/null || true
             say "X log: $(tail -2 "$STATE/logs/X.log" 2>/dev/null | tr '\n' ' ')"
             sleep 5
