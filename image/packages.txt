@@ -20,6 +20,8 @@ libva-utils
 intel-media-driver %x86_64
 fontconfig
 dejavu-fonts-ttf
+font-cursor-misc
+xcursor-themes
 # Playback
 mpv
 alsa-utils

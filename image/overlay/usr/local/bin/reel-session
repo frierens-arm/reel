@@ -104,11 +104,20 @@ while :; do
     fi
 
     export DISPLAY=:0
+    export XCURSOR_THEME=whiteglass
+    export XCURSOR_SIZE=32
     say "state: $(mount | grep ' /reel ' || echo 'not a separate mount')"
-    screen=$(xrandr --current 2>/dev/null | sed -n 's/.* connected[^ ]* \([0-9][0-9]*x[0-9][0-9]*\)+.*/\1/p' | head -1)
+    # Ask the driver for the monitor's preferred mode. Some machines start at
+    # 1280x720 on a larger panel; a kiosk must use the whole screen.
+    xrandr --auto >> "$STATE/logs/display.log" 2>&1 || true
+    xrandr --query >> "$STATE/logs/display.log" 2>&1 || true
+    screen=$(xrandr --query 2>/dev/null | awk '/ connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, a, "+"); print a[1]; exit } }')
     [ -n "$screen" ] || screen=1280x720
-    say "display $screen, starting player"
-    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
+    # The UI is drawn for 1280x720. Scale it up on a larger screen so the
+    # window fills the display and text stays readable.
+    scale=$(printf '%s\n' "$screen" | awk -Fx '{ s = $2 / 720; if (s < 1) s = 1; if (s > 3) s = 3; printf "%.2f", s }')
+    say "display $screen, ui scale $scale, starting player"
+    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" WINIT_X11_SCALE_FACTOR="$scale" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
     code=$?
     if [ "$code" -ne 0 ]; then
         say "player log: $(head -4 "$STATE/logs/player.log" 2>/dev/null | tr '\n' ' ')"

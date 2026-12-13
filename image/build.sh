@@ -151,7 +151,7 @@ rm -rf "$ROOTFS/usr/share/doc" "$ROOTFS/usr/share/man" "$ROOTFS/usr/share/info" 
        "$ROOTFS/usr/share/gtk-doc" "$ROOTFS/usr/share/gir-1.0" "$ROOTFS/usr/include" \
        "$ROOTFS/usr/lib/pkgconfig" "$ROOTFS/usr/share/pkgconfig" "$ROOTFS/usr/lib/debug" \
        "$ROOTFS/var/cache/xbps" "$ROOTFS/usr/share/locale" "$ROOTFS/var/db/xbps" \
-       "$ROOTFS/usr/share/icons" "$ROOTFS/usr/share/i18n" "$ROOTFS/usr/share/misc" \
+       "$ROOTFS/usr/share/i18n" "$ROOTFS/usr/share/misc" \
        "$ROOTFS/usr/lib/python3.14"
 find "$ROOTFS/usr/lib" -name '*.a' -delete 2>/dev/null || true
 find "$ROOTFS/usr/share" -name '*.pyc' -delete 2>/dev/null || true
@@ -171,7 +171,7 @@ rm -rf "$FW/intel" "$FW/mediatek"
 rm -f "$ROOTFS"/usr/lib/libz3.so* "$ROOTFS"/usr/lib/libpython3*.so*
 rm -rf "$ROOTFS/usr/share/icu"
 # One font family; the UI and subtitles use it.
-find "$ROOTFS/usr/share/fonts" -mindepth 1 -maxdepth 1 ! -name 'TTF' -exec rm -rf {} + 2>/dev/null || true
+find "$ROOTFS/usr/share/fonts" -mindepth 1 -maxdepth 1 ! -name 'TTF' ! -name 'misc' -exec rm -rf {} + 2>/dev/null || true
 # Keep only DejaVu inside the font directory.
 if [ -d "$ROOTFS/usr/share/fonts/TTF" ]; then
     find "$ROOTFS/usr/share/fonts/TTF" -type f ! -name 'DejaVu*' -delete 2>/dev/null || true
