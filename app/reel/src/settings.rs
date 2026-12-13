@@ -119,6 +119,11 @@ pub struct Settings {
     pub sync: SyncSettings,
     #[serde(default)]
     pub shares: Vec<Share>,
+    /// Last Wi-Fi network. The password is kept so Reel can rejoin at boot.
+    #[serde(default)]
+    pub wifi_ssid: String,
+    #[serde(default)]
+    pub wifi_password: String,
     #[serde(default)]
     pub store_index_url: String,
     #[serde(default)]
@@ -160,6 +165,8 @@ impl Default for Settings {
             sleep_minutes: 0,
             sync: SyncSettings::default(),
             shares: Vec::new(),
+            wifi_ssid: String::new(),
+            wifi_password: String::new(),
             store_index_url: String::new(),
             enabled_extensions: Vec::new(),
             compat_force: false,
@@ -219,10 +226,14 @@ mod tests {
         let mut s = Settings::default();
         assert_eq!(s.subtitle_size, 44);
         s.tmdb_api_key = "x".into();
+        s.wifi_ssid = "home".into();
+        s.wifi_password = "secret".into();
         s.enabled_extensions.push("intro-db".into());
         s.save().unwrap();
         let back = Settings::load();
         assert_eq!(back.tmdb_api_key, "x");
+        assert_eq!(back.wifi_ssid, "home");
+        assert_eq!(back.wifi_password, "secret");
         assert_eq!(back.enabled_extensions, vec!["intro-db".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
         std::env::remove_var("REEL_STATE_DIR");

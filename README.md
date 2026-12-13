@@ -49,10 +49,13 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
   nothing from a torrent is written to a disk.
 - **Small-player features:** subtitle style, audio and subtitle language,
   OP/ED skip (via AniSkip or chapters), episode picker, sleep timer.
+- **Status menu.** Time, battery, Wi-Fi, Bluetooth, CPU, memory and the IP
+  address sit in the header. Click it to scan and join a network, pair a
+  device, read the address, or power off. Reel rejoins the last Wi-Fi network
+  at boot.
 - **Touch and gamepad input, Bluetooth audio, WireGuard, Wi-Fi and Ethernet**
-  through the standard Linux and PipeWire/PulseAudio stack. Pairing and Wi-Fi
-  are done with `bluetoothctl` and `nmcli` from a console; the on-screen UI
-  covers the player, not the system.
+  through the standard Linux and PipeWire/PulseAudio stack. Wi-Fi and Bluetooth
+  are set from the status menu; Ethernet works without setup.
 - **One-tap extension store.** It ships no content source. Extensions are
   separate processes with a JSON protocol and a timeout; they never receive
   your API keys.
@@ -214,10 +217,13 @@ stored in `reel-state/settings.json` (mode 0600) on the stick:
 - a **TMDB** API key for film and TV metadata,
 - a **Trakt** client id and token for sync,
 - an AniList or MyAnimeList user name,
-- your own WebDAV or S3 credentials for watch-state sync.
+- your own WebDAV or S3 credentials for watch-state sync,
+- the Wi-Fi password of the network you joined in the status menu.
 
 Nothing is sent anywhere unless you fill those in. The extension host never
-receives them.
+receives them. Settings → *Save bug report* replaces every secret with
+`set (hidden)`. Forget the Wi-Fi network from the status menu to remove its
+password.
 
 ## What Reel is not
 
