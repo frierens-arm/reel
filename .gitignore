@@ -1,0 +1,9 @@
+/target/
+/.build/
+/dist/
+*.img
+*.img.xz
+*.iso
+*.tmp
+.DS_Store
+/dist/vm-*/

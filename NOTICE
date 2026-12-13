@@ -1,0 +1,26 @@
+Reel
+Copyright (C) 2026 Reel contributors
+
+Reel is licensed under the GNU General Public License, version 3 (or later).
+See LICENSE.
+
+Mio (https://github.com/heyngra/Mio) is a GPL-3.0 project that inspired the
+live-boot player idea. Reel is a new implementation: its player, image
+builder, flasher, session scripts, extension host and documentation were
+written for this repository. No Mio source files are included. If Mio code is
+ever reused, it stays under GPL-3.0 and will be marked in the file header and
+in this notice.
+
+Bundled third-party components at runtime (installed from Void Linux binary
+packages, not part of this source tree):
+
+- Void Linux base system, runit, glibc
+- Linux kernel, Mesa, X.Org, fontconfig, DejaVu fonts
+- mpv, FFmpeg, libass and their dependencies
+- PulseAudio, BlueZ, NetworkManager, WireGuard tools
+- Transmission (torrent daemon), OpenSSH, sshfs, cURL, davfs2
+- systemd-boot as the EFI boot menu (LGPL-2.1)
+- Zig, used only as a cross linker at build time (MIT)
+
+Their licences are in the packages on a built image. Reel's own source is
+GPL-3.0-or-later.

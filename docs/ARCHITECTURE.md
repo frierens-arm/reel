@@ -1,0 +1,144 @@
+# Architecture
+
+Reel is one player on one small Linux system. Everything else exists to get
+either the player or a file to it.
+
+## Boot chain
+
+```
+UEFI firmware
+  └─ systemd-boot (unsigned EFI application, Linux EFI partition)
+       ├─ Reel                 kernel + initramfs
+       └─ Reel (Compatibility) same kernel + reel.compat=1
+            └─ initramfs (busybox-static, gzip)
+                 ├─ find FAT partition with label REEL
+                 ├─ loop-mount /reel/<arch>/rootfs.squashfs read-only
+                 ├─ overlay tmpfs over it
+                 ├─ switch_root
+                 └─ runit
+                      ├─ udev, dbus, NetworkManager, bluetoothd
+                      └─ reel service
+                           └─ reel-session
+                                ├─ mount disks read-only
+                                ├─ mount the stick at /reel
+                                ├─ PulseAudio (system mode)
+                                ├─ Xorg (modesetting, or compat: no glamor)
+                                └─ /usr/bin/reel
+                                     └─ mpv child process (video)
+```
+
+There is no systemd, no login manager and no desktop environment. The root
+filesystem is read-only. `/reel` is the only writable disk location, and it is
+the stick's own FAT partition.
+
+## Image layout
+
+One GPT disk, one EFI System Partition (FAT32, label `REEL`):
+
+```
+/EFI/BOOT/BOOTX64.EFI        systemd-boot (x86_64 image)
+/EFI/BOOT/BOOTAA64.EFI       systemd-boot (arm64 image)
+/EFI/systemd/                same binaries, firmware fallback
+/loader/loader.conf          default entry and timeout
+/loader/entries/             Reel, Reel (Compatibility), arm64 boards
+/reel/x86_64/vmlinuz         kernel
+/reel/x86_64/initramfs.img   busybox initramfs
+/reel/x86_64/rootfs.squashfs Void root, read-only
+/reel/aarch64/...            same for arm64 (combined stick)
+/reel/dtbs/                  device trees for ARM boards
+/reel/reel-state/            watch state, settings, logs, reports
+```
+
+The combined image (`reel-usb.img`) contains both `/reel/<arch>` payloads and
+both EFI boot files. Firmware picks the file that matches the machine.
+
+Approximate sizes: squashfs is the big part. The kernel, initramfs and
+firmware dominate the rest. The build prints the final size and warns above
+400 MB.
+
+## Why a custom initramfs
+
+The initramfs only needs to mount a FAT partition and a squashfs. A custom one
+is smaller and faster than dracut, and it is the same on both architectures.
+It contains:
+
+- busybox-static (from the Void package),
+- the loop, squashfs, overlay, vfat, USB, ATA, NVMe, virtio and MMC modules,
+- `init`, which waits up to 20 s for the stick, mounts the lower filesystem,
+  creates a 1 GiB tmpfs overlay and switches root.
+
+## The player
+
+`app/reel` is a Rust binary with two modes:
+
+- normal UI (Slint, software renderer),
+- `--check`, which prints the GPU probe as JSON and exits.
+
+mpv is a child process. The UI talks to it over its JSON IPC socket. That
+isolation is deliberate: if mpv crashes, the UI stays alive and shows the
+error; if the UI crashes, the session restarts it. Video decoding and GPU
+drivers live entirely in mpv.
+
+The UI never uses OpenGL. Slint's software renderer draws into the X window.
+This is what makes Compatibility mode able to show a working interface even
+when glamor or VA-API is broken.
+
+Watch state is written every 5 seconds during playback, at stop, and on
+`eof`. A merge compares `updated` timestamps, so pulling a remote copy cannot
+roll back a newer local position.
+
+## GPU probe and Compatibility mode
+
+`compat.rs` opens `/dev/dri/renderD*` with `O_RDWR` and issues
+`DRM_IOCTL_VERSION`. The open mode is the fix for the AMD failure:
+
+```
+amdgpu: amdgpu_bo_cpu_map failed. (-13)
+radeonsi: can't create radeon_winsys_ctx
+radeonsi: Failed to create a context.
+```
+
+VA-API needs a read-write render node. The old probe opened it read-only, so the
+failure happened before decoding. Reel also records the vendor, driver, node,
+kernel and exact failure in `reel-state/logs/gpu.log`.
+
+Hardware decoding is enabled only when the probe succeeds and the architecture
+is x86_64. On ARM it stays off by design until a driver is validated.
+
+Three failed starts (exit code != 0, or a run shorter than 20 seconds) make the
+session start the player with `REEL_FORCE_COMPAT=1`. The UI shows one line with
+the saved reason. The boot menu's Compatibility entry does the same before the
+first start.
+
+## Extensions
+
+The app has a store, but extensions are not linked into it. Each extension is a
+folder with `extension.json` and an executable provider. `reel-ext-host` runs
+the provider in a separate process:
+
+- environment cleared, `HOME` and cwd set to the extension folder,
+- one JSON request on stdin, one JSON reply on stdout,
+- 10 second timeout in the parent, killed after that,
+- no API keys, no state directory and no shared memory,
+- install checks a SHA-256 and refuses archive traversal.
+
+This is process isolation, not a security sandbox. Only install extensions you
+trust. Reel ships two curated extensions and no content source.
+
+## Settings and secrets
+
+`reel-state/settings.json` holds user settings and optional API keys. It lives
+on the stick, never in this repository. Bug reports replace every secret with
+the text `set (hidden)`. The extension host does not receive settings.
+
+## Directory map
+
+| Path | Purpose |
+|---|---|
+| `app/reel` | player, UI, metadata, store, shares, sync |
+| `app/reel-flasher` | write images to a stick |
+| `image/` | package list, overlay, initramfs, EFI and disk assembly |
+| `image/overlay` | runit service, session, Xorg config, PulseAudio config |
+| `tools/` | tool bootstrap, cross linker wrapper, QEMU test harness |
+| `extensions/` | two harmless bundled extensions and the manifest format |
+| `docs/` | build, test, VM, ARM and compatibility notes |
