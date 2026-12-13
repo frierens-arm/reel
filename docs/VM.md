@@ -43,7 +43,7 @@ virtualization framework.
    need an installer.
 5. Open the VM settings → **Drives**. Add a drive:
    - Type: **Disk image**
-   - File: `dist/reel-arm64.img`
+   - File: `reel-aarch64.img` (the name in the release)
    - Interface: **VirtIO**
    - Read-only: off (Reel writes its state on the image)
    Delete any empty created disk so the firmware boots from the Reel disk.
@@ -64,7 +64,7 @@ and check that the disk is first in the UTM boot order.
 1. Convert the raw image to a disk Parallels accepts:
 
    ```sh
-   qemu-img convert -f raw -O vmdk dist/reel-arm64.img dist/reel-arm64.vmdk
+   qemu-img convert -f raw -O vmdk reel-aarch64.img reel-aarch64.vmdk
    ```
 
    (`brew install qemu` gives you `qemu-img`.)
@@ -92,7 +92,7 @@ the network instead:
   your macOS user and password.
 - **WebDAV:** run a local WebDAV server and add it the same way.
 
-The VM keeps its watch state on `reel-arm64.img`. Copy the file to move it, or
+The VM keeps its watch state on `reel-aarch64.img`. Copy the file to move it, or
 turn on Settings → Sync watch state with your WebDAV folder.
 
 ### Performance
@@ -107,7 +107,7 @@ If the firmware refuses to boot an unsigned USB, boot the same image as a
 Hyper-V generation 2 VM on the laptop:
 
 ```sh
-qemu-img convert -f raw -O vhdx dist/reel-arm64.img dist/reel-arm64.vhdx
+qemu-img convert -f raw -O vhdx reel-aarch64.img reel-aarch64.vhdx
 ```
 
 Create a **Generation 2** Hyper-V VM, attach the VHDX as the only disk, turn

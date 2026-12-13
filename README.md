@@ -103,8 +103,8 @@ state folder.
 | Image | Boots on | Status |
 |---|---|---|
 | `reel-x86_64` | UEFI PCs and laptops, AMD and Intel graphics | Built. Boots to Home in QEMU/OVMF with KVM; Compatibility boot checked. Not tested on physical hardware yet. |
-| `reel-arm64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built. Boots to Home in QEMU/AAVMF under TCG. Not tested on physical hardware yet. |
-| Apple Silicon | A Mac **cannot boot from a USB stick**. Run `reel-arm64` in a UTM, Parallels or VMware Fusion arm64 VM. | Steps in [docs/VM.md](docs/VM.md). Not tested on a Mac here. |
+| `reel-aarch64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built. Boots to Home in QEMU/AAVMF under TCG. Not tested on physical hardware yet. |
+| Apple Silicon | A Mac **cannot boot from a USB stick**. Run `reel-aarch64` in a UTM, Parallels or VMware Fusion arm64 VM. | Steps in [docs/VM.md](docs/VM.md). Not tested on a Mac here. |
 
 ![Reel Home on arm64 in QEMU](docs/screenshot-arm-home.png)
 
@@ -138,7 +138,7 @@ A Mac cannot boot a USB stick, so run the arm64 image in a virtual machine with
 Apple's virtualization backend. This is native ARM, not emulation.
 
 - **UTM:** create an arm64 Linux VM with *Virtualize*, UEFI, 2 vCPU, 4 GB RAM,
-  attach `reel-arm64.img` as a virtio disk. Boot.
+  attach `reel-aarch64.img` as a virtio disk. Boot.
 - **Parallels / VMware Fusion:** create an arm64 Linux VM, UEFI, attach the raw
   image (convert to VMDK if the app requires it), virtio disk and network.
 
