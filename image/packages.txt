@@ -1,0 +1,61 @@
+# Reel live image packages. Void Linux, glibc.
+# The init system is runit (part of base-system).
+# Format: package, optionally tagged with %x86_64 or %aarch64.
+base-system
+linux6.18
+busybox-static
+eudev
+dbus
+# Graphics and display
+xorg-server
+libxkbcommon
+libxkbcommon-x11
+xf86-input-libinput
+xf86-video-fbdev
+xf86-video-vesa %x86_64
+mesa-dri
+mesa-vaapi %x86_64
+libva
+libva-utils
+intel-media-driver %x86_64
+fontconfig
+dejavu-fonts-ttf
+# Playback
+mpv
+alsa-utils
+pulseaudio
+bluez
+bluez-alsa
+# Network
+NetworkManager
+wireguard-tools
+cifs-utils
+nfs-utils
+fuse-sshfs
+sshpass
+openssh
+curlftpfs
+davfs2
+transmission
+# Storage and tools that the session uses
+curl
+xz
+tar
+gzip
+kmod
+util-linux
+pciutils
+usbutils
+procps-ng
+ntfs-3g
+exfatprogs
+dosfstools
+e2fsprogs
+fuse
+xrandr
+xset
+# Firmware
+linux-firmware-amd %x86_64
+linux-firmware-intel %x86_64
+linux-firmware-network
+linux-firmware-broadcom

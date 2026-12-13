@@ -1,0 +1,140 @@
+#!/bin/sh
+# Reel session. Starts the display and the player, counts failed starts and
+# falls back to Compatibility mode. Everything the player prints is kept on
+# the stick for the one-click bug report.
+
+STATE=/reel/reel-state
+mkdir -p "$STATE/logs" "$STATE/reports" /run/reel
+exec >>"$STATE/logs/session.log" 2>&1
+say() {
+    echo "reel: $*"
+    for t in /dev/ttyS0 /dev/ttyAMA0; do
+        [ -c "$t" ] && echo "reel: $*" > "$t"
+    done
+}
+
+export PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
+export HOME=/root
+export XDG_RUNTIME_DIR=/run/reel
+export REEL_STATE_DIR="$STATE"
+export REEL_LIVE=1
+export LANG=C.UTF-8
+chmod 700 /run/reel 2>/dev/null || true
+# Wait for the kernel and udev to expose the GPU and input devices. A slow
+# USB or MMC device must not make Xorg fail once and count a false failure.
+udevadm settle --timeout=5 2>/dev/null || true
+i=0
+while [ ! -e /dev/dri/card0 ] && [ $i -lt 20 ]; do
+    sleep 0.25
+    i=$((i + 1))
+done
+
+say "session start ($(uname -m), kernel $(uname -r))"
+say "cmdline: $(cat /proc/cmdline 2>/dev/null)"
+if command -v lspci >/dev/null 2>&1; then
+    lspci -nnk > "$STATE/logs/pci.log" 2>/dev/null || true
+fi
+
+# Files on the machine that booted, read-only.
+/usr/local/bin/reel-mount-drives || say "disk scan reported an error"
+if [ -f "$STATE/wireguard.conf" ]; then
+    (cd "$STATE" && wg-quick up ./wireguard.conf) >> "$STATE/logs/wireguard.log" 2>&1 || say "WireGuard could not start"
+fi
+
+# Sound. System mode is the only sane option for a single-user kiosk that
+# runs as root; the socket is local and anonymous.
+mkdir -p /run/pulse
+chown pulse:pulse /run/pulse 2>/dev/null || true
+chmod 755 /run/pulse
+pulseaudio --system --disallow-exit --disallow-module-loading=no --daemonize=no >/dev/null 2>&1 &
+export PULSE_SERVER=unix:/run/pulse/native
+
+fails=$(cat "$STATE/failures" 2>/dev/null || echo 0)
+case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
+reason=$(cat "$STATE/last-failure" 2>/dev/null || true)
+if [ -f "$STATE/compat-request" ]; then
+    rm -f "$STATE/compat-request"
+    reason="Compatibility mode was selected in the boot menu."
+fi
+if [ -f "$STATE/force-compat" ]; then
+    reason="Software decoding is always on in Settings."
+fi
+
+while :; do
+    soft=0
+    if [ "$fails" -ge 3 ] || [ -f "$STATE/force-compat" ] || [ -n "$reason" ]; then
+        soft=1
+    fi
+    xconf=""
+    if [ "$soft" = 1 ]; then
+        xconf="-config /etc/X11/xorg.conf.reel-compat"
+        say "compatibility mode: software decoding (${reason:-no reason recorded})"
+    else
+        say "normal mode"
+    fi
+
+    rm -f /tmp/.X11-unix/X0 2>/dev/null || true
+    # shellcheck disable=SC2086
+    X :0 -nolisten tcp -ac -noreset $xconf -logfile "$STATE/logs/X.log" &
+    xpid=$!
+    i=0
+    while [ $i -lt 40 ]; do
+        [ -S /tmp/.X11-unix/X0 ] && break
+        kill -0 "$xpid" 2>/dev/null || break
+        sleep 0.25
+        i=$((i + 1))
+    done
+
+    started=$(date +%s)
+    if [ ! -S /tmp/.X11-unix/X0 ]; then
+        reason="The X display server did not start."
+        say "$reason"
+        kill "$xpid" 2>/dev/null
+        wait "$xpid" 2>/dev/null
+        fails=$((fails + 1))
+        echo "$fails" > "$STATE/failures"
+        echo "$reason" > "$STATE/last-failure"
+        if [ "$soft" = 1 ]; then
+            echo "Reel: Compatibility mode. $reason" > /dev/tty1 2>/dev/null || true
+            say "X log: $(tail -2 "$STATE/logs/X.log" 2>/dev/null | tr '\n' ' ')"
+            sleep 5
+        fi
+        sleep 1
+        continue
+    fi
+
+    export DISPLAY=:0
+    say "state: $(mount | grep ' /reel ' || echo 'not a separate mount')"
+    screen=$(xrandr --current 2>/dev/null | sed -n 's/.* connected[^ ]* \([0-9][0-9]*x[0-9][0-9]*\)+.*/\1/p' | head -1)
+    [ -n "$screen" ] || screen=1280x720
+    say "display $screen, starting player"
+    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
+    code=$?
+    if [ "$code" -ne 0 ]; then
+        say "player log: $(head -4 "$STATE/logs/player.log" 2>/dev/null | tr '\n' ' ')"
+    fi
+    runtime=$(( $(date +%s) - started ))
+
+    kill "$xpid" 2>/dev/null
+    wait "$xpid" 2>/dev/null
+    rm -f /tmp/.X11-unix/X0 2>/dev/null || true
+
+    if [ "$code" -eq 0 ] && [ "$runtime" -ge 20 ]; then
+        fails=0
+        reason=""
+        rm -f "$STATE/failures" "$STATE/last-failure"
+        say "player ran for ${runtime}s, failure counter reset"
+    else
+        fails=$((fails + 1))
+        echo "$fails" > "$STATE/failures"
+        reason="The player exited with code $code after ${runtime}s."
+        echo "$reason" > "$STATE/last-failure"
+        say "failure $fails: $reason"
+    fi
+    if [ "$fails" -ge 3 ]; then
+        reason="The player failed to start $fails times. Software decoding is on."
+        echo "$reason" > "$STATE/last-failure"
+        say "$reason"
+    fi
+    sleep 1
+done

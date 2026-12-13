@@ -1,0 +1,4 @@
+#!/bin/sh
+# The session handles its own restarts. Runit should not restart it in a
+# tight loop if the script itself is broken.
+sleep 2

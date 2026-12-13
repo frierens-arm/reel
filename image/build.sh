@@ -1,0 +1,286 @@
+#!/bin/sh
+# Build one Reel image from Void Linux binary packages.
+#
+# Runs without root: xbps unpacks packages into a directory, Reel then
+# assembles the initramfs, squashfs, FAT EFI partition and GPT image.
+# Set REEL_ARCH (x86_64 or aarch64). Output: $DIST/reel-$arch.img.
+set -eu
+
+ARCH=${REEL_ARCH:?REEL_ARCH is required}
+case "$ARCH" in x86_64|aarch64) ;; *) echo "bad arch: $ARCH" >&2; exit 2 ;; esac
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+BUILD=${REEL_BUILD_DIR:-$ROOT/.build}
+TOOLS=${REEL_TOOLS:-$BUILD/tools}
+DIST=$ROOT/dist
+JOBS=${REEL_JOBS:-2}
+WORK=$BUILD/image-$ARCH
+ROOTFS=$WORK/rootfs
+ESP=$WORK/esp
+REPO=https://repo-default.voidlinux.org/current
+if [ "$ARCH" = aarch64 ]; then
+    REPO=$REPO/aarch64
+    TARGET=aarch64-unknown-linux-gnu
+else
+    TARGET=x86_64-unknown-linux-gnu
+fi
+
+XBPS_INSTALL=$TOOLS/xbps/usr/bin/xbps-install
+[ -x "$XBPS_INSTALL" ] || { echo "run ./build.sh first (tools are missing)" >&2; exit 1; }
+MKSQUASHFS=$TOOLS/bin/mksquashfs
+MFORMAT=$TOOLS/bin/mformat
+MCOPY=$TOOLS/bin/mcopy
+SFDISK=$TOOLS/bin/sfdisk
+for t in "$MKSQUASHFS" "$MFORMAT" "$MCOPY" "$SFDISK"; do
+    [ -x "$t" ] || { echo "missing build tool $t" >&2; exit 1; }
+done
+
+mkdir -p "$WORK" "$TOOLS/cache" "$DIST"
+if [ "${REEL_KEEP_ROOTFS:-0}" = "1" ] && [ -x "$ROOTFS/usr/bin/mpv" ]; then
+    echo "--> $ARCH: reusing unpacked rootfs"
+else
+    rm -rf "$ROOTFS"
+fi
+rm -rf "$ESP"
+mkdir -p "$ROOTFS/var/db/xbps/keys" "$ESP"
+
+# -- package list -------------------------------------------------------------
+REUSE=0
+if [ "${REEL_KEEP_ROOTFS:-0}" = "1" ] && [ -x "$ROOTFS/usr/bin/mpv" ]; then
+    REUSE=1
+    echo "--> $ARCH: reusing unpacked rootfs"
+fi
+if [ "$REUSE" = 0 ]; then
+    pkgs=""
+    while IFS= read -r line; do
+        line=$(printf '%s' "$line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -z "$line" ] && continue
+        name=$(printf '%s' "$line" | awk '{print $1}')
+        tag=$(printf '%s' "$line" | awk '{print $2}')
+        case "$tag" in
+            %x86_64) [ "$ARCH" = x86_64 ] || continue ;;
+            %aarch64) [ "$ARCH" = aarch64 ] || continue ;;
+            "") ;;
+            *) echo "bad package tag: $tag" >&2; exit 1 ;;
+        esac
+        pkgs="$pkgs $name"
+    done < "$ROOT/image/packages.txt"
+    echo "--> $ARCH: syncing Void repositories"
+    yes | XBPS_ARCH=$ARCH "$XBPS_INSTALL" -S -r "$ROOTFS" -R "$REPO" -c "$TOOLS/cache" -M >/dev/null 2>&1 || true
+    echo "--> $ARCH: unpacking packages"
+    # -U installs files only. Configure scripts are not needed for a live root:
+    # Reel creates its accounts, keys and caches explicitly below.
+    XBPS_ARCH=$ARCH "$XBPS_INSTALL" -r "$ROOTFS" -R "$REPO" -c "$TOOLS/cache" -M -U -y $pkgs
+    # The package cache would fill the build disk. It is only a download cache.
+    find "$TOOLS/cache" -maxdepth 1 -name '*.xbps*' -delete 2>/dev/null || true
+fi
+
+# -- accounts and basic files -------------------------------------------------
+printf '%s\n' \
+    'root:x:0:0:root:/root:/bin/sh' \
+    'pulse:x:497:497:PulseAudio System Daemon:/var/run/pulse:/sbin/nologin' \
+    'reel:x:1000:1000:Reel:/home/reel:/bin/sh' > "$ROOTFS/etc/passwd"
+printf '%s\n' \
+    'root:x:0:' \
+    'bin:x:1:' \
+    'daemon:x:2:' \
+    'tty:x:5:' \
+    'utmp:x:22:' \
+    'disk:x:6:' \
+    'input:x:20:root' \
+    'audio:x:63:root,reel' \
+    'video:x:986:root,reel' \
+    'render:x:987:root,reel' \
+    'pulse:x:497:' \
+    'pulse-access:x:498:root,reel' \
+    'reel:x:1000:' > "$ROOTFS/etc/group"
+chmod 644 "$ROOTFS/etc/passwd" "$ROOTFS/etc/group"
+mkdir -p "$ROOTFS/home/reel" "$ROOTFS/root" "$ROOTFS/media/reel" "$ROOTFS/media/disks"
+printf 'reel\n' > "$ROOTFS/etc/hostname"
+printf '127.0.0.1 localhost reel\n::1 localhost reel\n' > "$ROOTFS/etc/hosts"
+: > "$ROOTFS/etc/fstab"
+printf 'LANG=C.UTF-8\n' > "$ROOTFS/etc/locale.conf"
+printf 'TIMEZONE="UTC"\nKEYMAP="us"\nHARDWARECLOCK="UTC"\n' > "$ROOTFS/etc/rc.conf"
+mkdir -p "$ROOTFS/var/lib/dbus"
+printf 'b7e3f4f0a5c64f43a1f1a1f1a1f1a1f1\n' > "$ROOTFS/var/lib/dbus/machine-id"
+mkdir -p "$ROOTFS/usr/share/reel/extensions" "$ROOTFS/usr/share/reel/mpv"
+
+# -- overlay ------------------------------------------------------------------
+(cd "$ROOT/image/overlay" && find . -type f -o -type l) | while IFS= read -r f; do
+    if [ -L "$ROOT/image/overlay/$f" ]; then
+        mkdir -p "$ROOTFS/$(dirname "$f")"
+        ln -sf "$(readlink "$ROOT/image/overlay/$f")" "$ROOTFS/$f"
+    else
+        mkdir -p "$ROOTFS/$(dirname "$f")"
+        cp "$ROOT/image/overlay/$f" "$ROOTFS/$f"
+    fi
+done
+chmod +x "$ROOTFS/usr/local/bin/reel-session" "$ROOTFS/usr/local/bin/reel-mount-drives" "$ROOTFS/etc/sv/reel/run"
+chmod 755 "$ROOTFS/usr/local/bin" "$ROOTFS/etc/sv/reel"
+
+# -- runit services -----------------------------------------------------------
+DEFAULT=$ROOTFS/etc/runit/runsvdir/default
+mkdir -p "$DEFAULT" "$ROOTFS/etc/runit/runsvdir"
+ln -sfn default "$ROOTFS/etc/runit/runsvdir/current"
+for svc in dbus udev bluetoothd NetworkManager; do
+    if [ -d "$ROOTFS/etc/sv/$svc" ]; then
+        ln -sf "/etc/sv/$svc" "$DEFAULT/$svc"
+    fi
+done
+ln -sf /etc/sv/reel "$DEFAULT/reel"
+# X owns vt1. Do not race with a getty on it.
+rm -f "$DEFAULT/agetty-tty1"
+
+# -- app ----------------------------------------------------------------------
+APP=$BUILD/target/$TARGET/release/reel
+EXT=$BUILD/target/$TARGET/release/reel-ext-host
+[ -x "$APP" ] || { echo "missing app binary $APP (run ./build.sh)" >&2; exit 1; }
+install -m 755 "$APP" "$ROOTFS/usr/bin/reel"
+install -m 755 "$EXT" "$ROOTFS/usr/bin/reel-ext-host"
+if [ -d "$ROOT/extensions" ]; then
+    (cd "$ROOT/extensions" && find . -type f) | while IFS= read -r f; do
+        mkdir -p "$ROOTFS/usr/share/reel/extensions/$(dirname "$f")"
+        cp "$ROOT/extensions/$f" "$ROOTFS/usr/share/reel/extensions/$f"
+    done
+    find "$ROOTFS/usr/share/reel/extensions" -name provider -exec chmod 755 {} +
+fi
+cp "$ROOT/image/mpv/reel-skip.lua" "$ROOTFS/usr/share/reel/mpv/reel-skip.lua"
+printf 'REEL_VERSION=%s\nREEL_ARCH=%s\nREEL_KERNEL=%s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/app/reel/Cargo.toml" | head -1)" "$ARCH" "6.18" > "$ROOTFS/etc/reel-version"
+
+# -- strip what a kiosk does not need -----------------------------------------
+rm -rf "$ROOTFS/usr/share/doc" "$ROOTFS/usr/share/man" "$ROOTFS/usr/share/info" \
+       "$ROOTFS/usr/share/gtk-doc" "$ROOTFS/usr/share/gir-1.0" "$ROOTFS/usr/include" \
+       "$ROOTFS/usr/lib/pkgconfig" "$ROOTFS/usr/share/pkgconfig" "$ROOTFS/usr/lib/debug" \
+       "$ROOTFS/var/cache/xbps" "$ROOTFS/usr/share/locale" "$ROOTFS/var/db/xbps" \
+       "$ROOTFS/usr/share/icons" "$ROOTFS/usr/share/i18n" "$ROOTFS/usr/share/misc" \
+       "$ROOTFS/usr/lib/python3.14"
+find "$ROOTFS/usr/lib" -name '*.a' -delete 2>/dev/null || true
+find "$ROOTFS/usr/share" -name '*.pyc' -delete 2>/dev/null || true
+mkdir -p "$ROOTFS/usr/share/locale"
+
+# Firmware: keep what a laptop can meet. Server NIC, NVIDIA and Marvell
+# firmware alone is hundreds of megabytes and cannot be used by Reel.
+FW=$ROOTFS/usr/lib/firmware
+for d in nvidia mellanox mrvl qed liquidio netronome asihpi dpaa2 fsl \
+         cxgb4 bnx2x s5p-mfc tehuti netxen myri10ge tigon sxgbe smsc \
+         emulex vxge; do
+    rm -rf "$FW/$d"
+done
+# Intel's directory is GPU/audio DSP firmware. Intel Wi-Fi and Bluetooth
+# firmware (iwlwifi-*, ibt-*) is at the top level and stays.
+rm -rf "$FW/intel" "$FW/mediatek"
+rm -f "$ROOTFS"/usr/lib/libz3.so* "$ROOTFS"/usr/lib/libpython3*.so*
+rm -rf "$ROOTFS/usr/share/icu"
+# One font family; the UI and subtitles use it.
+find "$ROOTFS/usr/share/fonts" -mindepth 1 -maxdepth 1 ! -name 'TTF' -exec rm -rf {} + 2>/dev/null || true
+# Keep only DejaVu inside the font directory.
+if [ -d "$ROOTFS/usr/share/fonts/TTF" ]; then
+    find "$ROOTFS/usr/share/fonts/TTF" -type f ! -name 'DejaVu*' -delete 2>/dev/null || true
+fi
+mkdir -p "$ROOTFS/usr/share/reel"
+
+# -- kernel and initramfs -----------------------------------------------------
+KERNEL=$(find "$ROOTFS/boot" -maxdepth 1 -type f \( -name 'vmlinuz-*' -o -name 'vmlinux-*' -o -name 'Image-*' \) | sort | tail -1)
+[ -n "$KERNEL" ] || { echo "no kernel in $ROOTFS/boot" >&2; exit 1; }
+KVER=$(basename "$KERNEL" | sed -e 's/^vmlinuz-//' -e 's/^vmlinux-//' -e 's/^Image-//')
+MODDIR=$ROOTFS/usr/lib/modules/$KVER
+[ -d "$MODDIR" ] || MODDIR=$ROOTFS/lib/modules/$KVER
+[ -d "$MODDIR" ] || { echo "no modules for $KVER" >&2; exit 1; }
+echo "--> $ARCH: initramfs for $KVER"
+CPIO_BIN=$TOOLS/bin/cpio
+[ -x "$CPIO_BIN" ] || CPIO_BIN=cpio
+ZSTD_BIN=$TOOLS/bin/zstd
+[ -x "$ZSTD_BIN" ] || ZSTD_BIN=zstd
+REEL_CPIO=$CPIO_BIN REEL_ZSTD=$ZSTD_BIN sh "$ROOT/image/make-initramfs.sh" "$ROOTFS" "$ARCH" "$WORK/initramfs.img"
+
+# -- EFI payload --------------------------------------------------------------
+mkdir -p "$ESP/EFI/BOOT" "$ESP/EFI/systemd" "$ESP/loader/entries" "$ESP/reel/$ARCH" "$ESP/reel/reel-state/logs"
+if [ "$ARCH" = x86_64 ]; then
+    cp "$TOOLS/boot/systemd-bootx64.efi" "$ESP/EFI/BOOT/BOOTX64.EFI"
+    cp "$TOOLS/boot/systemd-bootx64.efi" "$ESP/EFI/systemd/systemd-bootx64.efi"
+else
+    cp "$TOOLS/boot/systemd-bootaa64.efi" "$ESP/EFI/BOOT/BOOTAA64.EFI"
+    cp "$TOOLS/boot/systemd-bootaa64.efi" "$ESP/EFI/systemd/systemd-bootaa64.efi"
+fi
+cp "$KERNEL" "$ESP/reel/$ARCH/vmlinuz"
+# The kernel is in the ESP now; do not store a second copy in the rootfs.
+rm -f "$KERNEL"
+cp "$WORK/initramfs.img" "$ESP/reel/$ARCH/initramfs.img"
+
+# -- device trees for ARM boards ---------------------------------------------
+if [ "$ARCH" = aarch64 ]; then
+    DTBSRC=""
+    for d in "$ROOTFS/usr/lib/modules/$KVER/dtbs" "$ROOTFS/boot/dtbs/$KVER" "$ROOTFS/usr/share/dtb"; do
+        [ -d "$d" ] && DTBSRC=$d && break
+    done
+    if [ -n "$DTBSRC" ]; then
+        mkdir -p "$ESP/reel/dtbs"
+        cp -a "$DTBSRC/." "$ESP/reel/dtbs/" 2>/dev/null || true
+        for board in "$ROOT/image/boards/"*.conf; do
+            [ -f "$board" ] || continue
+            BNAME=$(sed -n 's/^NAME="\(.*\)"/\1/p' "$board" | head -1)
+            BDTB=$(sed -n 's/^DTB="\(.*\)"/\1/p' "$board" | head -1)
+            BCMD=$(sed -n 's/^CMDLINE="\(.*\)"/\1/p' "$board" | head -1)
+            [ -n "$BDTB" ] || continue
+            [ -f "$ESP/reel/dtbs/$BDTB" ] || continue
+            slug=$(basename "$board" .conf)
+            cat > "$ESP/loader/entries/reel-board-$slug.conf" <<EOF
+title Reel ($BNAME)
+linux /reel/$ARCH/vmlinuz
+initrd /reel/$ARCH/initramfs.img
+devicetree /reel/dtbs/$BDTB
+options reel=1 reel.arch=$ARCH quiet loglevel=3 console=tty0 console=ttyAMA0,115200 console=ttyS0,115200 $BCMD
+EOF
+        done
+    fi
+fi
+
+echo "--> $ARCH: squashfs"
+SCOMP=${REEL_SQUASH_COMP:-xz}
+if [ "$SCOMP" = xz ]; then
+    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -comp xz -b 1M -Xdict-size 100% -processors "$JOBS" -no-progress
+else
+    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -comp "$SCOMP" -b 1M -processors "$JOBS" -no-progress
+fi
+mv "$WORK/rootfs.squashfs" "$ESP/reel/$ARCH/rootfs.squashfs"
+# The unpacked tree is no longer needed; recover the space for the image.
+rm -rf "$ROOTFS"
+
+# -- boot menu ----------------------------------------------------------------
+cat > "$ESP/loader/loader.conf" <<EOF
+default reel-$ARCH
+timeout 2
+console-mode max
+editor no
+auto-entries no
+auto-firmware no
+EOF
+cat > "$ESP/loader/entries/reel-$ARCH.conf" <<EOF
+title Reel ($ARCH)
+linux /reel/$ARCH/vmlinuz
+initrd /reel/$ARCH/initramfs.img
+options reel=1 reel.arch=$ARCH quiet loglevel=3 console=tty0 console=ttyAMA0,115200 console=ttyS0,115200
+EOF
+cat > "$ESP/loader/entries/reel-$ARCH-compat.conf" <<EOF
+title Reel ($ARCH, Compatibility mode)
+linux /reel/$ARCH/vmlinuz
+initrd /reel/$ARCH/initramfs.img
+options reel=1 reel.arch=$ARCH reel.compat=1 quiet loglevel=3 console=tty0 console=ttyAMA0,115200 console=ttyS0,115200
+EOF
+
+cat > "$ESP/reel/reel-state/README.txt" <<'EOF'
+Reel keeps its state in this folder: watch.json, settings.json, logs and
+reports. Copy the folder to keep it, or delete it to start fresh.
+No media files belong here.
+EOF
+
+# -- disk image ---------------------------------------------------------------
+echo "--> $ARCH: FAT partition and GPT"
+sh "$ROOT/image/assemble.sh" "$WORK" "$DIST/reel-$ARCH.img" "reel-$ARCH.conf"
+
+BYTES=$(stat -c %s "$DIST/reel-$ARCH.img")
+MB=$((BYTES / 1000000))
+echo "--> reel-$ARCH.img: ${MB} MB"
+if [ "$MB" -gt 400 ]; then
+    echo "WARNING: image is ${MB} MB, above the 400 MB target." >&2
+fi
+(cd "$DIST" && sha256sum "reel-$ARCH.img" > "reel-$ARCH.img.sha256")

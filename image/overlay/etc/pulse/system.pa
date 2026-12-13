@@ -1,0 +1,8 @@
+#!/usr/bin/pulseaudio -nF
+# Reel runs one audio server for one kiosk user.
+.include /etc/pulse/default.pa
+
+load-module module-native-protocol-unix auth-anonymous=1 auth-group=pulse-access socket=/run/pulse/native
+load-module module-always-sink
+load-module module-bluetooth-policy
+load-module module-bluez5-discover

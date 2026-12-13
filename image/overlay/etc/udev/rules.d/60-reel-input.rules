@@ -1,0 +1,4 @@
+# Seatless kiosk: everyone on the console may use the input devices.
+SUBSYSTEM=="input", GROUP="input", MODE="0660"
+SUBSYSTEM=="drm", GROUP="video", MODE="0660"
+SUBSYSTEM=="sound", GROUP="audio", MODE="0660"

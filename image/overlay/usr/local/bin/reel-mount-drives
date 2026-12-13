@@ -1,0 +1,32 @@
+#!/bin/sh
+# Mount internal disks read-only under /media/disks. The stick itself is
+# never mounted twice, and encrypted or swap partitions are left alone.
+# Nothing on the host disks is written.
+set -u
+mkdir -p /media/disks
+mounts=$(cat /proc/mounts)
+
+for dev in /dev/sd*[0-9] /dev/nvme[0-9]*p* /dev/mmcblk*p* /dev/vd*[0-9] /dev/xvd*[0-9]; do
+    [ -b "$dev" ] || continue
+    name=$(basename "$dev")
+    label=$(blkid -s LABEL -o value "$dev" 2>/dev/null || true)
+    [ "$label" = "REEL" ] && continue
+    fstype=$(blkid -s TYPE -o value "$dev" 2>/dev/null || true)
+    [ -n "$fstype" ] || continue
+    case "$fstype" in
+        swap|crypto_LUKS|BitLocker|LVM2_member|linux_raid_member|iso9660) continue ;;
+    esac
+    mp=/media/disks/$name
+    grep -qs " $mp " <<EOF
+$mounts
+EOF
+    [ $? -eq 0 ] && continue
+    mkdir -p "$mp"
+    case "$fstype" in
+        ntfs) mount -t ntfs-3g -o ro,noatime "$dev" "$mp" ;;
+        vfat|fat) mount -t vfat -o ro,noatime,iocharset=utf8 "$dev" "$mp" ;;
+        exfat) mount -t exfat -o ro,noatime "$dev" "$mp" ;;
+        ext2|ext3|ext4|xfs|btrfs|f2fs) mount -t "$fstype" -o ro,noatime "$dev" "$mp" ;;
+        *) mount -o ro,noatime "$dev" "$mp" ;;
+    esac && echo "mounted $dev ($fstype) read-only at $mp" || echo "cannot mount $dev ($fstype)"
+done

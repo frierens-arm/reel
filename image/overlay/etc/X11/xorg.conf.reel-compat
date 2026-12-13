@@ -1,0 +1,20 @@
+# Compatibility mode: no GPU acceleration for the display either. If the
+# modesetting driver is broken, the session still gets a framebuffer. This
+# file is selected by reel-session, not by the normal boot.
+Section "ServerFlags"
+    Option "AutoAddDevices" "true"
+    Option "DontVTSwitch" "true"
+    Option "AllowMouseOpenFail" "true"
+EndSection
+
+Section "Device"
+    Identifier "Reel compat"
+    Driver "modesetting"
+    Option "AccelMethod" "none"
+EndSection
+
+Section "Screen"
+    Identifier "Reel screen"
+    Device "Reel compat"
+    DefaultDepth 24
+EndSection
