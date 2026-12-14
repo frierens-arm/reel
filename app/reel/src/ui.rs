@@ -254,8 +254,14 @@ fn refresh_lists(app: &App, ui: &MainWindow) {
         });
     }
     let lib_rows: Vec<MediaRow> = app.media.iter().take(300).map(media_row).collect();
+    let continue_rest: Vec<MediaRow> = continue_rows.iter().skip(1).cloned().collect();
+    let recent_left: Vec<MediaRow> = app.media.iter().take(8).step_by(2).map(media_row).collect();
+    let recent_right: Vec<MediaRow> = app.media.iter().take(8).skip(1).step_by(2).map(media_row).collect();
     ui.set_continue_items(ModelRc::new(VecModel::from(continue_rows)));
+    ui.set_continue_rest(ModelRc::new(VecModel::from(continue_rest)));
     ui.set_library_items(ModelRc::new(VecModel::from(lib_rows)));
+    ui.set_recent_left(ModelRc::new(VecModel::from(recent_left)));
+    ui.set_recent_right(ModelRc::new(VecModel::from(recent_right)));
     ui.set_tab_count(app.media.len() as i32);
     ui.set_gpu_line(app.gpu_line().into());
 }
