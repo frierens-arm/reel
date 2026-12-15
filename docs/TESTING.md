@@ -30,7 +30,7 @@ Unit tests cover:
 | arm64 image boots to the player | QEMU 8.2, AAVMF, TCG, 2 vCPU, 2 GB RAM, virtio disk, VGA | **Pass.** Reached Home. Software rendering. |
 | arm64 Compatibility boot | same | **Not run** as a separate boot; the same session script and entry are in the image. |
 | Combined `reel-usb.img` boots on x86_64 | QEMU 8.2 + OVMF | **See the note below.** |
-| Apple Silicon VM | UTM / Parallels / VMware Fusion | **Not tested** (no Mac). |
+| Apple Silicon VM | UTM / Parallels / VMware Fusion, or QEMU/HVF via `tools/vm.sh` | **Not tested** (no Mac). The macOS code path exists but was not run here. |
 | Snapdragon X laptop | physical | **Not tested.** Check Secure Boot and USB boot in the firmware first. |
 | AMD laptop with the original Mio failure | physical | **Not tested.** The read-write render-node probe is in `compat.rs`; the fallback is tested in a VM. |
 | ARM boards and SBCs | physical | **Not tested.** |
@@ -72,6 +72,7 @@ the session logged `starting player`.
   goals, not measurements.
 - The 400 MB image target. The current images are above it; see below.
 - Apple Silicon virtual machines and Snapdragon X firmware behaviour.
+- The macOS branch of `tools/vm.sh` (Homebrew QEMU and firmware, HVF).
 - Secure Boot. The loader is unsigned.
 
 ## Size

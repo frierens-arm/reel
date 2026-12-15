@@ -148,6 +148,10 @@ driver is known to work; Compatibility mode works there too.
 A Mac cannot boot a USB stick, so run the arm64 image in a virtual machine with
 Apple's virtualization backend. This is native ARM, not emulation.
 
+- **QEMU:** `brew install qemu`, then
+  `tools/vm.sh aarch64 path/to/reel-aarch64.img`. This is the automated test
+  harness: it uses Apple's Hypervisor.framework and writes
+  `dist/vm-aarch64/screen.png`.
 - **UTM:** create an arm64 Linux VM with *Virtualize*, UEFI, 2 vCPU, 4 GB RAM,
   attach `reel-aarch64.img` as a virtio disk. Boot.
 - **Parallels / VMware Fusion:** create an arm64 Linux VM, UEFI, attach the raw
@@ -190,13 +194,16 @@ Prerequisites and details: [docs/BUILD.md](docs/BUILD.md).
 
 ```sh
 cargo test                     # unit tests: parsing, state merge, SigV4, store
+tools/vm.sh                    # the image for this machine
 tools/vm.sh x86_64             # UEFI + KVM (or TCG), software decoding
-tools/vm.sh aarch64            # UEFI arm64 under TCG
+tools/vm.sh aarch64            # UEFI arm64; KVM, HVF or TCG
 ```
 
 The VM script waits for the session to reach the player, grabs a screenshot
-into `dist/vm-<arch>/screen.png`, and prints the serial log. What was tested and
-what was not is listed in [docs/TESTING.md](docs/TESTING.md).
+into `dist/vm-<arch>/screen.png`, and prints the serial log. It runs on Linux
+and macOS; on an Apple Silicon Mac it uses Apple's Hypervisor.framework, so the
+arm64 image is not emulated. What was tested and what was not is listed in
+[docs/TESTING.md](docs/TESTING.md).
 
 ## How it is built
 

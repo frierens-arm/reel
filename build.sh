@@ -11,6 +11,17 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT"
+
+# xbps and the downloaded host tools are Linux binaries. macOS can run the
+# finished image in a VM, but it cannot build one without Linux.
+case "$(uname -s)" in
+    Darwin)
+        echo "The image build needs Linux: xbps and the host tools are Linux binaries." >&2
+        echo "On macOS, boot a built image: tools/vm.sh aarch64 path/to/reel-aarch64.img" >&2
+        exit 2
+        ;;
+esac
+
 BUILD=${REEL_BUILD_DIR:-$ROOT/.build}
 DIST=$ROOT/dist
 ARCHES="x86_64 aarch64"

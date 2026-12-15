@@ -2,14 +2,29 @@
 # Boot a Reel image in QEMU and take a screenshot. This is the test that the
 # README documents for both architectures.
 #
-#   tools/vm.sh x86_64 [image]
-#   tools/vm.sh aarch64 [image]
+#   tools/vm.sh [x86_64|aarch64] [image]
 #
-# Writes dist/vm-<arch>/serial.log and screen.png, and returns 0 only when
-# the session reached the player. x86_64 uses KVM when it is available;
-# aarch64 runs under TCG (slow, but it proves the image boots).
+# The image defaults to dist/reel-<arch>.img. The architecture defaults to the
+# host: x86_64 on a PC, aarch64 on an Apple Silicon Mac.
+#
+# Writes dist/vm-<arch>/serial.log and screen.png, and returns 0 only when the
+# session reached the player.
+#
+# Linux uses KVM when /dev/kvm is writable. macOS uses Apple's
+# Hypervisor.framework (HVF), so an aarch64 image on an Apple Silicon Mac runs
+# natively. A guest that does not match the host CPU runs under TCG (slow, but
+# it still proves the image boots).
 set -eu
-ARCH=${1:-x86_64}
+
+host_arch() {
+    case "$(uname -m)" in
+    x86_64|amd64) echo x86_64 ;;
+    aarch64|arm64) echo aarch64 ;;
+    *) uname -m ;;
+    esac
+}
+
+ARCH=${1:-$(host_arch)}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD=${REEL_BUILD_DIR:-$ROOT/.build}
 TOOLS=${REEL_TOOLS:-$BUILD/tools}
@@ -23,49 +38,175 @@ SHOT=$WORK/screen.png
 QMP=$WORK/qmp.sock
 rm -f "$LOG" "$SHOT" "$QMP"
 
-QEMU_DATA=$TOOLS/share/qemu
-[ -d "$QEMU_DATA" ] || QEMU_DATA=/usr/share/qemu
-[ -d "$QEMU_DATA" ] || QEMU_DATA=$TOOLS/sysroot/usr/share/qemu
-QEMU=$TOOLS/bin/qemu-system-x86_64
-[ "$ARCH" = aarch64 ] && QEMU=$TOOLS/bin/qemu-system-aarch64
-[ -x "$QEMU" ] || { echo "missing $QEMU" >&2; exit 1; }
+# QEMU: an explicit REEL_QEMU, the build tools, then PATH and the usual install
+# prefixes. Homebrew on Apple Silicon uses /opt/homebrew, Intel Macs and Linux
+# use /usr/local or /usr.
+find_qemu() {
+    for c in "${REEL_QEMU:-}" "$TOOLS/bin/qemu-system-$ARCH" \
+        "$(command -v "qemu-system-$ARCH" 2>/dev/null || true)" \
+        "/opt/homebrew/bin/qemu-system-$ARCH" \
+        "/usr/local/bin/qemu-system-$ARCH" \
+        "/usr/bin/qemu-system-$ARCH"; do
+        if [ -n "$c" ] && [ -x "$c" ]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+QEMU=$(find_qemu) || {
+    echo "missing qemu-system-$ARCH" >&2
+    echo "on macOS: brew install qemu; on Linux: run ./build.sh once" >&2
+    exit 1
+}
+
+# QEMU's data directory (pc-bios, keymaps, VGA ROMs).
+QEMU_DATA=""
+for d in "$TOOLS/share/qemu" "$(dirname "$QEMU")/../share/qemu" \
+    /opt/homebrew/share/qemu /usr/local/share/qemu /usr/share/qemu \
+    "$TOOLS/sysroot/usr/share/qemu"; do
+    if [ -d "$d" ]; then
+        QEMU_DATA=$d
+        break
+    fi
+done
+
+# UEFI firmware. Homebrew ships EDK2 as separate code and vars files; Debian
+# and Ubuntu use OVMF/AAVMF names. The first pair that exists wins.
+FW_DIRS="$TOOLS/share $TOOLS/share/qemu $TOOLS/sysroot/usr/share/qemu"
+FW_DIRS="$FW_DIRS $TOOLS/sysroot/usr/share/OVMF $TOOLS/sysroot/usr/share/AAVMF"
+FW_DIRS="$FW_DIRS $TOOLS/sysroot/usr/share/qemu-efi-aarch64"
+FW_DIRS="$FW_DIRS /opt/homebrew/share/qemu /usr/local/share/qemu"
+FW_DIRS="$FW_DIRS /usr/share/qemu /usr/share/OVMF /usr/share/AAVMF"
+FW_DIRS="$FW_DIRS /usr/share/qemu-efi-aarch64 /usr/share/edk2/x64 /usr/share/edk2/aarch64"
+
+try_pair() { # dir, code name, optional vars name
+    [ -f "$1/$2" ] || return 1
+    CODE=$1/$2
+    VARS=""
+    if [ -n "${3:-}" ] && [ -f "$1/$3" ]; then
+        VARS=$1/$3
+    fi
+    return 0
+}
+
+find_ovmf() {
+    CODE=""
+    VARS=""
+    for d in $FW_DIRS; do
+        try_pair "$d" OVMF_CODE_4M.fd OVMF_VARS_4M.fd && return 0
+        try_pair "$d" OVMF_CODE.fd OVMF_VARS.fd && return 0
+        try_pair "$d" edk2-x86_64-code.fd edk2-i386-vars.fd && return 0
+        try_pair "$d" edk2-x86_64-code.fd edk2-x86_64-vars.fd && return 0
+        try_pair "$d" edk2-x86_64-code.fd "" && return 0
+    done
+    return 1
+}
+
+find_aavmf() {
+    CODE=""
+    VARS=""
+    for d in $FW_DIRS; do
+        try_pair "$d" AAVMF_CODE.fd AAVMF_VARS.fd && return 0
+        try_pair "$d" QEMU_EFI.fd "" && return 0
+        try_pair "$d" edk2-aarch64-code.fd edk2-aarch64-vars.fd && return 0
+        try_pair "$d" edk2-aarch64-code.fd edk2-arm-vars.fd && return 0
+        try_pair "$d" edk2-aarch64-code.fd "" && return 0
+    done
+    return 1
+}
+
+HOST=$(host_arch)
+OS=$(uname -s)
+KVM=0
+HVF=0
+if [ "$ARCH" = "$HOST" ]; then
+    case "$OS" in
+    Linux) if [ -w /dev/kvm ]; then KVM=1; fi ;;
+    Darwin)
+        if "$QEMU" -accel help 2>&1 | grep -qw hvf; then
+            HVF=1
+        else
+            echo "note: this QEMU has no HVF support; using TCG (slow). Update macOS to 15 or newer, or use UTM." >&2
+        fi
+        ;;
+    esac
+elif [ "$OS" = Darwin ]; then
+    echo "note: the $ARCH image on $(uname -m) runs under TCG (emulated, slow)" >&2
+fi
 
 case "$ARCH" in
 x86_64)
-    [ -f "$TOOLS/share/OVMF_CODE.fd" ] || { echo "missing OVMF" >&2; exit 1; }
-    [ -f "$TOOLS/share/OVMF_VARS.fd" ] || { echo "missing OVMF vars" >&2; exit 1; }
-    cp "$TOOLS/share/OVMF_VARS.fd" "$WORK/vars.fd"
-    ACCEL=""
-    if [ -w /dev/kvm ]; then ACCEL="-enable-kvm -cpu host"; fi
-    # shellcheck disable=SC2086
-    "$QEMU" -name reel-$ARCH -machine q35 -m 2048 -smp 2 $ACCEL \
-        -drive if=pflash,format=raw,readonly=on,file="$TOOLS/share/OVMF_CODE.fd" \
-        -drive if=pflash,format=raw,file="$WORK/vars.fd" \
-        -drive file="$IMAGE",format=raw,if=virtio \
-        -vga std -L "$QEMU_DATA" \
+    if ! find_ovmf; then
+        echo "missing x86_64 UEFI firmware (OVMF)" >&2
+        echo "on macOS: brew install qemu; on Linux: run ./build.sh once" >&2
+        exit 1
+    fi
+    set -- -name "reel-$ARCH" -machine q35 -m 2048 -smp 2
+    if [ "$KVM" = 1 ]; then
+        set -- "$@" -enable-kvm -cpu host
+    elif [ "$HVF" = 1 ]; then
+        set -- "$@" -accel hvf -cpu host
+    fi
+    if [ -n "$VARS" ]; then
+        cp "$VARS" "$WORK/vars.fd"
+        set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$CODE" \
+            -drive "if=pflash,format=raw,file=$WORK/vars.fd"
+    else
+        set -- "$@" -bios "$CODE"
+    fi
+    VNC_PORT=5901
+    set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
+        -vga std \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
         -device virtio-keyboard-pci -device virtio-tablet-pci \
         -display none -vnc 127.0.0.1:1 \
         -serial "file:$LOG" -monitor none \
-        -qmp "unix:$QMP,server=on,wait=off" >"$WORK/qemu.log" 2>&1 &
+        -qmp "unix:$QMP,server=on,wait=off"
     ;;
 aarch64)
-    [ -f "$TOOLS/share/AAVMF_CODE.fd" ] || { echo "missing AAVMF" >&2; exit 1; }
-    "$QEMU" -name reel-$ARCH -machine virt -cpu max -m 2048 -smp 2 \
-        -bios "$TOOLS/share/AAVMF_CODE.fd" \
-        -drive file="$IMAGE",format=raw,if=virtio \
-        -device VGA -L "$QEMU_DATA" \
+    if ! find_aavmf; then
+        echo "missing aarch64 UEFI firmware (AAVMF/EDK2)" >&2
+        echo "on macOS: brew install qemu; on Linux: run ./build.sh once" >&2
+        exit 1
+    fi
+    set -- -name "reel-$ARCH" -machine virt -m 2048 -smp 2
+    if [ "$KVM" = 1 ]; then
+        set -- "$@" -enable-kvm -cpu host
+    elif [ "$HVF" = 1 ]; then
+        set -- "$@" -accel hvf -cpu host
+    else
+        set -- "$@" -cpu max
+    fi
+    if [ -n "$VARS" ]; then
+        cp "$VARS" "$WORK/vars.fd"
+        set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$CODE" \
+            -drive "if=pflash,format=raw,file=$WORK/vars.fd"
+    else
+        set -- "$@" -bios "$CODE"
+    fi
+    VNC_PORT=5902
+    set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
+        -device VGA \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
         -device virtio-keyboard-pci -device virtio-tablet-pci \
         -display none -vnc 127.0.0.1:2 \
         -serial "file:$LOG" -monitor none \
-        -qmp "unix:$QMP,server=on,wait=off" >"$WORK/qemu.log" 2>&1 &
+        -qmp "unix:$QMP,server=on,wait=off"
     ;;
 *) echo "unknown arch $ARCH" >&2; exit 2 ;;
 esac
+
+if [ -n "$QEMU_DATA" ]; then
+    set -- "$@" -L "$QEMU_DATA"
+fi
+
+"$QEMU" "$@" >"$WORK/qemu.log" 2>&1 &
 PID=$!
 cleanup() { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
+
+echo "vnc: vnc://127.0.0.1:$VNC_PORT (no window is opened)"
 
 # Wait for the player line in the serial log, then for the window.
 LIMIT=${REEL_VM_TIMEOUT:-240}

@@ -25,6 +25,10 @@ dist/reel-aarch64.img.sha256
 - **No root.** The build downloads Void's static `xbps` and unpacks packages
   into a directory. It never uses `mount`, `chroot` or loop devices.
 
+The image build needs Linux. `xbps` and the host tools that the build downloads
+are Linux binaries, so macOS cannot build an image. On a Mac, use a built image
+and boot it with `tools/vm.sh aarch64` or UTM; see [VM.md](VM.md).
+
 Host build tools are reused when present:
 
 ```

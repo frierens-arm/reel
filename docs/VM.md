@@ -7,21 +7,33 @@ natively and is not emulated.
 ## QEMU (the automated test)
 
 ```sh
-tools/vm.sh x86_64
-tools/vm.sh aarch64
+tools/vm.sh                     # the image for this machine
+tools/vm.sh x86_64 [image]
+tools/vm.sh aarch64 [image]
 ```
+
+Without an argument the script picks the host architecture: x86_64 on a PC,
+aarch64 on an Apple Silicon Mac. The optional second argument is the image
+path; the default is `dist/reel-<arch>.img`.
 
 The script:
 
-- creates a copy of the UEFI variable store (the image is never modified),
+- copies the UEFI variable store so the test starts clean,
 - attaches the raw image as a virtio disk,
-- attaches virtio-gpu, virtio-net and virtio input,
+- attaches a VGA adapter, virtio-net and virtio input,
 - captures the serial console to `dist/vm-<arch>/serial.log`,
 - waits for the session to reach the player,
 - takes `dist/vm-<arch>/screen.png` over QMP.
 
-On x86_64 KVM is used when `/dev/kvm` is writable. ARM runs under TCG and is
-slow. `REEL_VM_TIMEOUT` changes the wait, for example
+QEMU opens no window. Connect to `vnc://127.0.0.1:5901` (x86_64) or
+`vnc://127.0.0.1:5902` (aarch64) to watch the screen.
+
+On Linux x86_64 KVM is used when `/dev/kvm` is writable. On macOS the QEMU
+binary from Homebrew is used, with Apple's Hypervisor.framework, when the image
+matches the host CPU. Homebrew's QEMU has no HVF on macOS 14 or older; there
+the script uses TCG and warns. Use UTM for native speed on those systems. Other
+combinations also run under TCG and are slow.
+`REEL_VM_TIMEOUT` changes the wait, for example
 `REEL_VM_TIMEOUT=900 tools/vm.sh aarch64`.
 
 The VM has no hardware video decoder. Reel probes the render node, finds no
@@ -32,6 +44,24 @@ software decoding. That is the same code path as Compatibility mode.
 
 A Mac cannot boot a USB stick. Run the arm64 image in a VM with Apple's
 virtualization framework.
+
+Get `reel-aarch64.img` from the release, or copy `dist/reel-aarch64.img` from a
+Linux build.
+
+### QEMU with Hypervisor.framework
+
+This is the shortest path, and it is the same harness the project tests with:
+
+```sh
+brew install qemu
+tools/vm.sh aarch64 path/to/reel-aarch64.img
+```
+
+The script finds Homebrew's QEMU and its `edk2-aarch64-code.fd` firmware, and
+boots with `-accel hvf`, so the ARM code runs natively. It writes
+`dist/vm-aarch64/serial.log` and `screen.png`. Open `vnc://127.0.0.1:5902` to
+see the live screen. On an Apple Silicon Mac only the arm64 image has hardware
+acceleration, and `tools/vm.sh` selects it by default.
 
 ### UTM (recommended, free)
 
