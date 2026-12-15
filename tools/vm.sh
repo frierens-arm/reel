@@ -159,9 +159,13 @@ x86_64)
     set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
         -vga std \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
-        -device virtio-keyboard-pci -device virtio-tablet-pci \
-        -display none -vnc 127.0.0.1:1 \
-        -serial "file:$LOG" -monitor none \
+        -device virtio-keyboard-pci -device virtio-tablet-pci
+    if [ "$OS" = Darwin ]; then
+        set -- "$@" -display cocoa
+    else
+        set -- "$@" -display none -vnc 127.0.0.1:1
+    fi
+    set -- "$@" -serial "file:$LOG" -monitor none \
         -qmp "unix:$QMP,server=on,wait=off"
     ;;
 aarch64)
@@ -189,9 +193,13 @@ aarch64)
     set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
         -device VGA \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
-        -device virtio-keyboard-pci -device virtio-tablet-pci \
-        -display none -vnc 127.0.0.1:2 \
-        -serial "file:$LOG" -monitor none \
+        -device virtio-keyboard-pci -device virtio-tablet-pci
+    if [ "$OS" = Darwin ]; then
+        set -- "$@" -display cocoa
+    else
+        set -- "$@" -display none -vnc 127.0.0.1:2
+    fi
+    set -- "$@" -serial "file:$LOG" -monitor none \
         -qmp "unix:$QMP,server=on,wait=off"
     ;;
 *) echo "unknown arch $ARCH" >&2; exit 2 ;;
@@ -206,7 +214,11 @@ PID=$!
 cleanup() { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
-echo "vnc: vnc://127.0.0.1:$VNC_PORT (no window is opened)"
+if [ "$OS" = Darwin ]; then
+    echo "display: QEMU window"
+else
+    echo "vnc: vnc://127.0.0.1:$VNC_PORT (no window is opened)"
+fi
 
 # Wait for the player line in the serial log, then for the window.
 LIMIT=${REEL_VM_TIMEOUT:-240}

@@ -25,8 +25,10 @@ The script:
 - waits for the session to reach the player,
 - takes `dist/vm-<arch>/screen.png` over QMP.
 
-QEMU opens no window. Connect to `vnc://127.0.0.1:5901` (x86_64) or
-`vnc://127.0.0.1:5902` (aarch64) to watch the screen.
+On Linux, QEMU opens no window. Connect to `vnc://127.0.0.1:5901` (x86_64)
+or `vnc://127.0.0.1:5902` (aarch64) with a VNC viewer to watch the screen. On
+macOS, QEMU opens its own window. It does not use VNC, so no password is
+needed.
 
 On Linux x86_64 KVM is used when `/dev/kvm` is writable. On macOS the QEMU
 binary from Homebrew is used, with Apple's Hypervisor.framework, when the image
@@ -58,9 +60,9 @@ tools/vm.sh aarch64 path/to/reel-aarch64.img
 ```
 
 The script finds Homebrew's QEMU and its `edk2-aarch64-code.fd` firmware, and
-boots with `-accel hvf`, so the ARM code runs natively. It writes
-`dist/vm-aarch64/serial.log` and `screen.png`. Open `vnc://127.0.0.1:5902` to
-see the live screen. On an Apple Silicon Mac only the arm64 image has hardware
+boots with `-accel hvf`, so the ARM code runs natively. A QEMU window opens and
+shows the live screen. The script also writes `dist/vm-aarch64/serial.log` and
+`screen.png`. On an Apple Silicon Mac only the arm64 image has hardware
 acceleration, and `tools/vm.sh` selects it by default.
 
 ### UTM (recommended, free)
