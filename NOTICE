@@ -19,8 +19,42 @@ packages, not part of this source tree):
 - mpv, FFmpeg, libass and their dependencies
 - PulseAudio, BlueZ, NetworkManager, WireGuard tools
 - Transmission (torrent daemon), OpenSSH, sshfs, cURL, davfs2
+- Firefox (Mozilla Public License 2.0) and its dependencies
+- xdotool (MIT)
 - systemd-boot as the EFI boot menu (LGPL-2.1)
 - Zig, used only as a cross linker at build time (MIT)
 
-Their licences are in the packages on a built image. Reel's own source is
+Reel's own UI is built with Slint 1.19.1. Slint is used under its
+GPL-3.0-compatible open-source terms for this GPL-3.0-or-later application.
+Slint's software renderer licence notices apply to the compiled renderer.
+
+uBlock Origin 1.77.4
+--------------------
+`image/browser/ublock-origin-1.77.4.xpi` is the unmodified, signed release
+package from Mozilla Add-ons:
+https://addons.mozilla.org/firefox/downloads/file/5316374/ublock_origin-1.77.4.xpi
+SHA-256: 5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a
+uBlock Origin is Copyright Raymond Hill and contributors, licensed under
+GPL-3.0-or-later. It is installed as a Firefox extension, not linked into
+Reel. Its included filter lists come from their official published sources
+(uBlock filters, EasyList, EasyPrivacy, URL Haus and others); each list keeps
+its own notice inside the XPI.
+
+FMHY catalogue snapshot
+-----------------------
+`image/overlay/usr/share/reel/fmhy/catalogue.json` is generated from the
+public `fmhy/edit` repository at revision
+563c0ab55a6f5d6b3a21f15513c23e4d0c0a749d using `tools/build_fmhy_catalogue.py`.
+At the time of generation the upstream repository declared no LICENSE file.
+FMHY is a curated community catalogue. The snapshot is included with
+attribution to the FMHY contributors and is not a safety check or an
+endorsement of any linked site. Reel hosts no media and does not label
+catalogue entries as playable.
+
+Pointer artwork
+---------------
+The coloured pointer PNGs and XCursor themes in this repository were generated
+by `tools/make_cursors.py` for Reel. They are original parts of Reel under
 GPL-3.0-or-later.
+
+Reel's own source is GPL-3.0-or-later.

@@ -11,7 +11,7 @@ case "$ARCH" in x86_64|aarch64) ;; *) echo "bad arch: $ARCH" >&2; exit 2 ;; esac
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD=${REEL_BUILD_DIR:-$ROOT/.build}
 TOOLS=${REEL_TOOLS:-$BUILD/tools}
-DIST=$ROOT/dist
+DIST=${REEL_DIST_DIR:-$ROOT/dist}
 JOBS=${REEL_JOBS:-2}
 WORK=$BUILD/image-$ARCH
 ROOTFS=$WORK/rootfs
@@ -144,6 +144,32 @@ if [ -d "$ROOT/extensions" ]; then
     find "$ROOTFS/usr/share/reel/extensions" -name provider -exec chmod 755 {} +
 fi
 cp "$ROOT/image/mpv/reel-skip.lua" "$ROOTFS/usr/share/reel/mpv/reel-skip.lua"
+cp "$ROOT/image/mpv/reel-controls.lua" "$ROOTFS/usr/share/reel/mpv/reel-controls.lua"
+# Browser assets: pinned signed uBlock Origin XPI, start page and facts.
+mkdir -p "$ROOTFS/usr/share/reel/browser"
+for f in "$ROOT"/image/browser/*; do
+    [ -f "$f" ] && cp "$f" "$ROOTFS/usr/share/reel/browser/"
+done
+# Firefox enterprise policy: force-install the local signed XPI, set the
+# FMHY start page, bookmarks toolbar with Back to Reel. Deploy to every
+# location Firefox reads on Linux.
+fffound=0
+for ffd in "$ROOTFS"/usr/lib/firefox "$ROOTFS"/usr/lib/firefox-esr "$ROOTFS"/usr/lib64/firefox "$ROOTFS"/usr/lib64/firefox-esr; do
+    if [ -d "$ffd" ]; then
+        mkdir -p "$ffd/distribution"
+        cp "$ROOT/image/browser/policies.json" "$ffd/distribution/policies.json"
+        fffound=1
+    fi
+done
+mkdir -p "$ROOTFS/etc/firefox/policies"
+cp "$ROOT/image/browser/policies.json" "$ROOTFS/etc/firefox/policies/policies.json"
+if [ "$fffound" = 0 ]; then
+    echo "WARNING: Firefox directory not found in rootfs; browser mode will report it missing." >&2
+fi
+# FMHY catalogue is installed in the overlay; keep its revision beside it.
+if [ -f "$ROOT/image/overlay/usr/share/reel/fmhy/catalogue.json" ]; then
+    ls -l "$ROOTFS/usr/share/reel/fmhy/catalogue.json" >/dev/null
+fi
 printf 'REEL_VERSION=%s\nREEL_ARCH=%s\nREEL_KERNEL=%s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/app/reel/Cargo.toml" | head -1)" "$ARCH" "6.18" > "$ROOTFS/etc/reel-version"
 
 # -- strip what a kiosk does not need -----------------------------------------
@@ -243,7 +269,13 @@ else
 fi
 mv "$WORK/rootfs.squashfs" "$ESP/reel/$ARCH/rootfs.squashfs"
 # The unpacked tree is no longer needed; recover the space for the image.
-rm -rf "$ROOTFS"
+# A developer rebuild after a small app change can set REEL_KEEP_ROOTFS=1 to
+# reuse the unpacked rootfs and only reinstall the app and squash it again.
+if [ "${REEL_KEEP_ROOTFS:-0}" = "1" ]; then
+    echo "--> $ARCH: keeping unpacked rootfs for a fast rebuild"
+else
+    rm -rf "$ROOTFS"
+fi
 
 # -- boot menu ----------------------------------------------------------------
 cat > "$ESP/loader/loader.conf" <<EOF

@@ -43,8 +43,10 @@ fi
 
 # Files on the machine that booted, read-only.
 /usr/local/bin/reel-mount-drives || say "disk scan reported an error"
-if [ -f "$STATE/wireguard.conf" ]; then
-    (cd "$STATE" && wg-quick up ./wireguard.conf) >> "$STATE/logs/wireguard.log" 2>&1 || say "WireGuard could not start"
+# WireGuard never starts by itself. A profile on the stick is not consent:
+# the user starts a tunnel explicitly in System settings.
+if ls "$STATE"/*.conf >/dev/null 2>&1; then
+    say "WireGuard profile found; not started automatically (start it in Settings)"
 fi
 
 # Sound. System mode is the only sane option for a single-user kiosk that
@@ -111,8 +113,17 @@ while :; do
     fi
 
     export DISPLAY=:0
-    export XCURSOR_THEME=whiteglass
-    export XCURSOR_SIZE=32
+    # Coloured pointer theme for the X root window and text fields. Slint
+    # draws the same pointer set itself; these choices come from Settings.
+    cur_hc=0
+    cur_size=24
+    if [ -f "$STATE/settings.json" ]; then
+        grep -q '"pointer_high_contrast"[[:space:]]*:[[:space:]]*true' "$STATE/settings.json" && cur_hc=1
+        cur_size=$(sed -n 's/.*"pointer_size"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STATE/settings.json" | head -n 1)
+        case "$cur_size" in 24|32|40|48) ;; *) cur_size=24 ;; esac
+    fi
+    if [ "$cur_hc" = 1 ]; then export XCURSOR_THEME=reel-hc; else export XCURSOR_THEME=reel; fi
+    export XCURSOR_SIZE=$cur_size
     say "state: $(mount | grep ' /reel ' || echo 'not a separate mount')"
     # Ask the driver for the monitor's preferred mode. Some machines start at
     # 1280x720 on a larger panel; a kiosk must use the whole screen.

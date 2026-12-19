@@ -23,7 +23,7 @@ case "$(uname -s)" in
 esac
 
 BUILD=${REEL_BUILD_DIR:-$ROOT/.build}
-DIST=$ROOT/dist
+DIST=${REEL_DIST_DIR:-$ROOT/dist}
 ARCHES="x86_64 aarch64"
 USB=0
 JOBS=${REEL_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}

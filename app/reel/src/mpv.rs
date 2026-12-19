@@ -110,6 +110,10 @@ impl Player {
                 cmd.arg(format!("--script={}", script.display()));
             }
         }
+        let controls = PathBuf::from("/usr/share/reel/mpv/reel-controls.lua");
+        if controls.exists() {
+            cmd.arg(format!("--script={}", controls.display()));
+        }
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
 
         let child = cmd.spawn().map_err(|e| format!("cannot start mpv: {e}"))?;

@@ -49,3 +49,31 @@ and share passwords are replaced by `set (hidden)`.
 `reel-state/` contains `watch.json`, `settings.json`, logs, GPU information and
 reports. Anyone who has the stick can read them. It is not encrypted. Do not
 put a stick with account tokens in an untrusted place.
+
+
+## Browser mode and the FMHY catalogue (0.3.0)
+
+- Firefox uses its own profile in `reel-state/browser-profile` on the stick:
+  history, cookies, site sessions, passwords and downloads are controlled by
+  the user in Firefox. Reel does not copy them into `settings.json`.
+- uBlock Origin is the real signed extension pinned in the image. Its per-site
+  overrides, custom rules and list caches stay in the Firefox profile where
+  uBlock Origin supports them. Removing a temporary override restores normal
+  protection.
+- The FMHY catalogue is an offline snapshot from the public `fmhy/edit`
+  repository. Reel stores only catalogue favourites, catalogue open history and
+  custom links in `reel-state/fmhy-user.json`. It does not collect browser
+  history for catalogues, does not automatically download catalogue links, and
+  does not start torrents or join swarms from a listing. Opening a page is not
+  a watched film.
+- The FMHY catalogue runs separately from Firefox. It never receives Firefox
+  passwords, site settings, cookies or blocking rules, and has no permission
+  to edit blocking rules.
+- `Back to Reel` uses a loopback bridge on `127.0.0.1:38123` with only
+  `/return` and `/health`. It does not send data anywhere else.
+- WireGuard never starts from a profile alone. The internet probe uses an
+  HTTPS request to `connectivitycheck.gstatic.com/generate_204` and is shown
+  separately from the tunnel interface state. An up tunnel is not proof that
+  all traffic, DNS or WebRTC uses it.
+- The browser is a separate process with its own profile and downloads folder.
+  This is process isolation, not a claim of a hardened sandbox.

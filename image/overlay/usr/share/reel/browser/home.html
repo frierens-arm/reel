@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Browser</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "DejaVu Sans", system-ui, sans-serif; color: #f4f7fb;
+         background: radial-gradient(1100px 600px at 15% -10%, #23324f 0%, transparent 60%),
+                     radial-gradient(900px 600px at 110% 20%, #3a2a12 0%, transparent 55%), #070a11; min-height: 100vh; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 28px 24px 48px; }
+  .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 30px; }
+  .back { display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: 14px;
+          background: #f5a524; color: #1c1305; font-weight: 700; font-size: 18px; text-decoration: none;
+          border: 1px solid #ffd27a; }
+  .back:hover, .back:focus { background: #ffc04d; outline: 3px solid #fff; outline-offset: 2px; }
+  .tag { margin-left: auto; font-size: 13px; color: #a9b4c7; }
+  h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: -0.02em; }
+  p { color: #c3ccdb; line-height: 1.55; font-size: 16px; }
+  .card { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+          border-radius: 20px; padding: 22px; margin-top: 18px; }
+  form { display: flex; gap: 10px; margin-top: 12px; }
+  input[type=search] { flex: 1; min-width: 0; padding: 14px 16px; border-radius: 12px; border: 1px solid #6f7d96;
+                       background: #0b1220; color: #f4f7fb; font-size: 17px; }
+  input[type=search]:focus { outline: 3px solid #f5a524; outline-offset: 1px; }
+  button, .btn { padding: 14px 22px; border-radius: 12px; border: 1px solid #ffd27a; background: #f5a524;
+                 color: #1c1305; font-weight: 700; font-size: 16px; cursor: pointer; text-decoration: none; }
+  .links { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+  .links a { display: inline-block; padding: 12px 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.25);
+             background: rgba(255,255,255,0.08); color: #f4f7fb; text-decoration: none; font-size: 15px; }
+  .links a:hover, .links a:focus { border-color: #f5a524; outline: 2px solid #f5a524; }
+  .note { font-size: 14px; color: #a9b4c7; margin-top: 10px; }
+  ul { margin: 10px 0 0; padding-left: 20px; color: #c3ccdb; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a class="back" href="http://127.0.0.1:38123/return">← Back to Reel</a>
+    <span class="tag">Firefox · full uBlock Origin 1.77.4 pinned</span>
+  </div>
+  <h1>Reel Browser</h1>
+  <p>This is a separate Firefox window for ordinary web browsing and FMHY pages. Reel stays open in the background. Use the bookmarks toolbar or the button above to return to Reel without closing this window or losing your tabs.</p>
+
+  <div class="card">
+    <strong>Search the web</strong>
+    <form action="https://duckduckgo.com/" method="get">
+      <input type="search" name="q" placeholder="Search with DuckDuckGo" aria-label="Search the web with DuckDuckGo">
+      <button type="submit">Search</button>
+    </form>
+    <div class="links">
+      <a href="https://fmhy.net/">Open FMHY</a>
+      <a href="http://127.0.0.1:38123/return">Back to Reel</a>
+    </div>
+    <p class="note">The installed FMHY catalogue is also in Reel's Store. Catalogue links open here. FMHY is a curated catalogue, not proof that a site is safe.</p>
+  </div>
+
+  <div class="card">
+    <strong>Blocking is on before pages load</strong>
+    <ul>
+      <li>uBlock Origin is the real signed extension, pinned to 1.77.4. It is not Firefox's built-in tracking protection and not a homemade list.</li>
+      <li>Default network and cosmetic filters use the official lists bundled in the extension, so first starts work offline. Online, uBlock Origin updates its official lists.</li>
+      <li>Click the uBlock Origin toolbar button for per-site off/on, a one-page retry with blocking off, and a way back to protection. A temporary override is your choice; remove it to restore protection.</li>
+      <li>Per-site settings and custom rules stay in the Firefox profile. The FMHY catalogue in Reel never receives browser passwords, site settings or blocking rules.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <strong>Isolation</strong>
+    <p class="note">Firefox runs as its own process with its own profile and downloads folder. Reel's FMHY catalogue runs separately and never gets browser data. This is process isolation, not a claim of a hardened sandbox.</p>
+  </div>
+</div>
+</body>
+</html>

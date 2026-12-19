@@ -62,12 +62,85 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 - **Bug report in one click.** Settings → *Save bug report* writes a redacted
   report and the GPU log to `reel-state/reports/` on the stick.
 
+## New in 0.3.0
+
+- **Coloured pointer from boot.** One coloured pointer at its current position,
+  24 px at normal scale. Settings → Pointer offers 24/32/40/48 px,
+  high-contrast and a preview over light and dark content; the choice is saved
+  on the stick. The XCursor theme and Slint's custom cursor use the same
+  artwork, and the session falls back to readable cursor sizes if the saved
+  value is invalid. Text fields keep a visible focus outline and coloured
+  insertion cursor.
+- **Touch-friendly text entry.** Selecting any editable field opens an
+  on-screen keyboard above the bottom edge without covering the field. Keys
+  insert or delete at the caret. Passwords stay masked. `Hide` closes it and a
+  physical keyboard still works. In the image `xdotool` delivers keys to the
+  focused field; developer runs dispatch Slint key events.
+- **Remote helper.** The Remote strip and keyboard give named Back, Select,
+  Enter/Return, Backspace, Close, Tab and Escape actions. Arrow and Tab move
+  focus; no pointer, hover or modifier key is required.
+- **Persistent status bar and honest network facts.** A compact bar outside
+  full playback shows network/power/CPU/memory/clock. Click System for separate
+  Interface, Address, DHCP/IP, Internet result, Last probe and WireGuard rows.
+  Wi-Fi and Ethernet are distinguished; no connection, no internet and working
+  connection have different words and are not colour-only. No battery shows
+  `No battery` or `AC · no battery`. Slow queries run on worker threads.
+- **Whole-session sleep timer.** Set it in Settings or from the film screen
+  (mpv OSD: `F8` cycles Off/15/30/60/120 minutes, `F9` clears, with a visible
+  `Sleep timer: ...` label). When it ends, a film stops and its position is
+  saved; Firefox is paused by process group and keeps its page. Clear or change
+  it and the result is shown at once.
+- **WireGuard facts, not guesses.** The pane shows the tunnel interface, last
+  handshake and whether it is up, beside the separate internet probe. An up
+  tunnel is not proof all traffic uses it. A profile on the stick never starts
+  a tunnel by itself. No account or VPN provider is added.
+- **Liquid glass material and accessibility.** Glass panels use layered tint,
+  top-edge light, a restrained colour fringe and shadow; panels request real
+  `backdrop-blur` sampling where the renderer supports it (Slint Skia/GPU).
+  The image uses Slint's software renderer, which skips that blur pass and
+  uses the cheaper layered material. Settings offers Full / Reduced / Off
+  glass, reduce motion, reduced transparency and high contrast, all saved on
+  the stick. Reducing or turning off glass removes work instead of only dimming
+  the look.
+- **Browser mode: Firefox + full uBlock Origin.** The real signed uBlock
+  Origin 1.77.4 XPI from Mozilla Add-ons is pinned in the image and installed
+  for the dedicated Firefox profile by enterprise policy and profile sideload.
+  It is not Firefox's built-in tracking protection and not a homemade list.
+  Bundled official lists keep blocking useful offline. Firefox's own toolbar
+  gives back/forward/reload/address bar and the uBlock Origin button gives
+  per-site off/on, one-page blocking-off retry and a way back. A `Back to Reel`
+  bookmark, start page button and `127.0.0.1:38123/return` bridge raise Reel
+  without closing Firefox or losing tabs. Closing Firefox returns to Reel.
+- **FMHY in the extension store.** The official FMHY catalogue is indexed in
+  `image/overlay/usr/share/reel/fmhy/catalogue.json` (16,879 entries, 211
+  categories, revision `563c0ab55a6f5d6b3a21f15513c23e4d0c0a749d`). Search
+  covers catalogue, library and watch history offline and labels catalogue
+  entries separately from things Reel can play. Refresh is explicit and keeps
+  the working copy, favourites, history and custom links on failure. FMHY is a
+  curated catalogue, not proof a site is safe. Magnet/`.torrent` links become a
+  hand-off for confirmation; listing never starts a swarm or download. The
+  catalogue extension never receives browser profiles, passwords, site
+  settings or blocking rules.
+- **Kept:** portable x86_64/arm64 UEFI boot, read-only media library, native
+  mpv playback, watch state, RAM-only torrent streaming and startup
+  Compatibility mode.
+
+Detailed build and test status, including what is not verified: see
+[docs/TESTING.md](docs/TESTING.md). Release files and checksums:
+[docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md).
+
 ## Quick start
 
 You need a USB stick of 2 GB or more and a UEFI computer.
 
 1. Get an image. Download `reel-x86_64.img` or `reel-aarch64.img` from the
-   release, or [build it](docs/BUILD.md).
+   [v0.3.0 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.0)
+   with `tools/download-images.sh`, or [build it](docs/BUILD.md).
+
+   ```sh
+   tools/download-images.sh              # this machine's architecture
+   tools/download-images.sh both         # x86_64 and arm64, checksums verified
+   ```
 2. Write it. Use the flasher or `dd`:
 
    ```sh
@@ -113,15 +186,15 @@ state folder.
 
 | Image | Boots on | Status |
 |---|---|---|
-| `reel-x86_64` | UEFI PCs and laptops, AMD and Intel graphics | Built. Boots to Home in QEMU/OVMF with KVM; Compatibility boot checked. Not tested on physical hardware yet. |
-| `reel-aarch64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built. Boots to Home in QEMU/AAVMF under TCG. Not tested on physical hardware yet. |
+| `reel-x86_64` | UEFI PCs and laptops, AMD and Intel graphics | Built. Booted to Home in QEMU/OVMF with KVM; Store, Settings, Remote and System opened. Not tested on physical hardware or Compatibility boot in this run. |
+| `reel-aarch64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built and verified; not booted here. Not tested on physical hardware yet. |
 | Apple Silicon | A Mac **cannot boot from a USB stick**. Run `reel-aarch64` in a UTM, Parallels or VMware Fusion arm64 VM. | Steps in [docs/VM.md](docs/VM.md). Not tested on a Mac here. |
 
 ![Reel Home on arm64 in QEMU](docs/screenshot-arm-home.png)
 
 The VM has no usable GPU, so both screenshots show the software renderer.
 Hardware decoding, playback, audio and networking still need real-hardware
-tests. The current images are **563 MB (x86_64)** and **729 MB (arm64)**, above
+tests. The current images are **661 MB (x86_64)** and **819 MB (arm64)**, above
 the 400 MB goal; [docs/TESTING.md](docs/TESTING.md) explains what is in them.
 
 ### ARM computers that run Windows (Snapdragon X and similar)
@@ -207,8 +280,10 @@ arm64 image is not emulated. What was tested and what was not is listed in
 
 ## How it is built
 
-Reel is Rust with a Slint software-rendered UI. mpv plays the video. On the
-system side it is **Void Linux with runit**, built from Void binary packages.
+Reel is Rust with a Slint UI (software renderer in this image). mpv plays the
+video. Firefox is the separate browser process with the pinned uBlock Origin
+extension. On the system side it is **Void Linux with runit**, built from Void
+binary packages.
 There is no systemd, no desktop environment and no display manager. The player
 starts from a runit service. The root filesystem is a read-only squashfs with a
 tmpfs overlay; the stick is mounted read-write only at `/reel` for state.

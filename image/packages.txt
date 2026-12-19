@@ -22,6 +22,10 @@ fontconfig
 dejavu-fonts-ttf
 font-cursor-misc
 xcursor-themes
+# Browser mode: Firefox plus the pinned full uBlock Origin extension.
+firefox
+# Touch and remote helpers for the on-screen keyboard and window switching.
+xdotool
 # Playback
 mpv
 alsa-utils

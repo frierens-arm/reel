@@ -92,3 +92,12 @@ with unsafe paths are refused.
 This folder is copied to `/usr/share/reel/extensions` in the image. Add a
 folder with `extension.json` and a provider, make the provider executable,
 and it appears in the store. Keep it small and keep the protocol above.
+
+
+## Bundled catalogue extension
+
+`fmhy-catalogue` is a metadata-only store entry for the FMHY catalogue. It has
+no provider process and no permissions; the search and refresh code is part of
+Reel so it works offline and never receives browser data, passwords, site
+settings or blocking rules. See `app/reel/src/fmhy.rs` and
+`image/overlay/usr/share/reel/fmhy/catalogue.json`.

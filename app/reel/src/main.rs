@@ -1,8 +1,10 @@
 //! Reel: a live-boot player. This binary is the whole OS from the user's
 //! point of view: library, metadata, shares, extension store and playback.
 
+mod browser;
 mod compat;
 mod display;
+mod fmhy;
 mod http;
 mod library;
 mod mpv;

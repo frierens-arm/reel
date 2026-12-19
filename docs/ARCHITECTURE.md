@@ -142,3 +142,42 @@ the text `set (hidden)`. The extension host does not receive settings.
 | `tools/` | tool bootstrap, cross linker wrapper, QEMU test harness |
 | `extensions/` | two harmless bundled extensions and the manifest format |
 | `docs/` | build, test, VM, ARM and compatibility notes |
+
+
+## Browser mode, FMHY catalogue and session timer (0.3.0)
+
+- `app/reel/src/browser.rs` owns the Firefox child process, its profile at
+  `reel-state/browser-profile`, downloads at `reel-state/browser-downloads`, the
+  pinned signed uBlock Origin XPI under `/usr/share/reel/browser`, the Firefox
+  enterprise policy under `/usr/lib/firefox/distribution/policies.json` and
+  `/etc/firefox/policies/policies.json`, `Back to Reel` bookmarks, and the
+  loopback HTTP bridge on `127.0.0.1:38123/return`. Pause and resume use the
+  process group (`SIGSTOP`/`SIGCONT`), so the page and tabs stay in memory.
+  `user.js` is refreshed on each start; profile data is never copied into
+  Reel settings or extension data.
+- `app/reel/src/fmhy.rs` reads the bundled snapshot and an optional working copy
+  at `reel-state/fmhy-catalogue.json`, keeps user favourites/history/custom
+  links in `reel-state/fmhy-user.json`, searches catalogue + library + watch
+  state in one result list with separate hit kinds, and refreshes explicitly
+  from the official `fmhy/edit` pages with an atomic write that preserves the
+  previous working copy on failure. Catalogue entries never become playable
+  entries; magnet/`.torrent` links are handed to the user for confirmation.
+- `SessionTimer` in `ui.rs` is shared by the UI monitor, the playback thread
+  and the browser handle. Expiry stops a film (the playback loop saves the
+  position before showing Reel) or pauses Firefox without closing it. A
+  separate mpv Lua script (`image/mpv/reel-controls.lua`) offers `F8`/`F9`
+  sleep timer controls and a visible label over the film.
+- The XCursor themes `reel` and `reel-hc` under `/usr/share/icons` carry the
+  coloured pointer for the X root window and OS text cursors. Slint draws the
+  same PNGs through `MouseCursor.custom` at the saved size for every control.
+- Glass panels use translucent linear gradients, a top light sheet, edge
+  border, drop shadow and, on large floating cards, a low-alpha colour fringe.
+  `backdrop-blur` is declared for renderers that implement it (Slint Skia/GPU).
+  The software renderer used by this image ignores the blur element and draws
+  the cheaper layered material. `A11y.glass-quality`, `reduce-transparency`,
+  `high-contrast` and `reduce-motion` switch these layers off or to solid,
+  high-contrast surfaces.
+- `image/browser/home.html` is the local Firefox start page (FMHY, search, and
+  a large `Back to Reel` link). `extensions/fmhy-catalogue/extension.json`
+  lists the FMHY catalogue in the store; it has no provider process and no
+  permissions. Search is implemented in Reel's core so it works offline.

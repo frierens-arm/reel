@@ -1,7 +1,9 @@
 //! The window, the browse logic and the playback thread.
 
+use crate::browser;
 use crate::compat::{self, GpuReport};
 use crate::display;
+use crate::fmhy;
 use crate::library::{self, MediaFile};
 use crate::mpv::{self, Player, VideoOptions};
 use crate::providers;
@@ -20,6 +22,93 @@ use std::time::{Duration, Instant, SystemTime};
 
 slint::include_modules!();
 
+/// Sleep timer for the whole viewing session. It can stop a film (which
+/// saves its position) or pause the browser (which keeps its page).
+pub struct SessionTimer {
+    deadline: Mutex<Option<Instant>>,
+    minutes: Mutex<u32>,
+    expired: AtomicBool,
+    pub film_active: AtomicBool,
+}
+
+impl SessionTimer {
+    fn new() -> SessionTimer {
+        SessionTimer {
+            deadline: Mutex::new(None),
+            minutes: Mutex::new(0),
+            expired: AtomicBool::new(false),
+            film_active: AtomicBool::new(false),
+        }
+    }
+
+    fn arm(&self, minutes: u32) {
+        if let Ok(mut d) = self.deadline.lock() {
+            if minutes == 0 {
+                *d = None;
+            } else {
+                *d = Some(Instant::now() + Duration::from_secs(minutes as u64 * 60));
+                if let Ok(mut m) = self.minutes.lock() {
+                    *m = minutes;
+                }
+                self.expired.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut d) = self.deadline.lock() {
+            *d = None;
+        }
+        if let Ok(mut m) = self.minutes.lock() {
+            *m = 0;
+        }
+        self.expired.store(false, Ordering::Release);
+    }
+
+    fn is_armed(&self) -> bool {
+        self.deadline.lock().map(|d| d.is_some()).unwrap_or(false)
+    }
+
+    fn remaining_secs(&self) -> Option<u64> {
+        let d = self.deadline.lock().ok()?;
+        d.map(|deadline| deadline.saturating_duration_since(Instant::now()).as_secs())
+    }
+
+    fn poll_expired(&self) -> bool {
+        let mut d = match self.deadline.lock() {
+            Ok(d) => d,
+            Err(_) => return false,
+        };
+        if let Some(deadline) = *d {
+            if Instant::now() >= deadline {
+                *d = None;
+                self.expired.store(true, Ordering::Release);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn take_expired(&self) -> bool {
+        self.expired.swap(false, Ordering::AcqRel)
+    }
+
+    fn status_line(&self) -> String {
+        match self.remaining_secs() {
+            Some(secs) => {
+                let mins = secs / 60;
+                let s = secs % 60;
+                if mins >= 60 {
+                    format!("Sleep timer · {}h {:02}m left", mins / 60, mins % 60)
+                } else {
+                    format!("Sleep timer · {:02}:{:02} left", mins, s)
+                }
+            }
+            None => "Sleep timer off".into(),
+        }
+    }
+}
+
 pub struct App {
     pub settings: Settings,
     pub watch: WatchState,
@@ -28,6 +117,9 @@ pub struct App {
     pub compat_reason: String,
     pub extensions: Vec<store::Extension>,
     pub quit: Arc<AtomicBool>,
+    pub browser: browser::Browser,
+    pub session: Arc<SessionTimer>,
+    pub shift: bool,
 }
 
 impl App {
@@ -36,7 +128,11 @@ impl App {
         let watch = WatchState::load();
         let media = library::scan(&library::media_dirs());
         let extensions = store::listed(&settings);
-        App { settings, watch, media, gpu, compat_reason, extensions, quit: Arc::new(AtomicBool::new(false)) }
+        let session = Arc::new(SessionTimer::new());
+        // A saved sleep timer is a standing preference: arm it, but never
+        // start a tunnel only because a profile exists.
+        session.arm(settings.sleep_minutes);
+        App { settings, watch, media, gpu, compat_reason, extensions, quit: Arc::new(AtomicBool::new(false)), browser: browser::Browser::default(), session, shift: false }
     }
 
     fn save_settings(&self) {
@@ -192,6 +288,17 @@ fn apply_status(ui: &MainWindow, s: &system::Status) {
     ui.set_uptime_text(s.uptime_text.clone().into());
     ui.set_net_label(s.net_text.clone().into());
     ui.set_ip_text(s.ip.clone().into());
+    ui.set_has_battery(s.has_battery);
+    ui.set_iface_text(s.iface_text.clone().into());
+    ui.set_iface_kind(s.iface_kind.clone().into());
+    ui.set_addr_text(s.addr_text.clone().into());
+    ui.set_dhcp_text(s.dhcp_text.clone().into());
+    ui.set_internet_text(s.internet_text.clone().into());
+    ui.set_internet_short(s.internet_short.clone().into());
+    ui.set_probe_state(match s.probe_ok { Some(true) => 1, Some(false) => 2, None => 0 });
+    ui.set_last_probe_text(s.last_probe_text.clone().into());
+    ui.set_wg_text(s.wg_text.clone().into());
+    ui.set_wg_up(s.wg_up);
 }
 
 /// Read the real state and update the status menu and the header chip.
@@ -325,10 +432,18 @@ fn set_settings_fields(ui: &MainWindow, s: &Settings) {
     ui.set_sync_password(s.sync.password.clone().into());
     ui.set_sync_access_key(s.sync.access_key.clone().into());
     ui.set_sync_secret_key(s.sync.secret_key.clone().into());
-    ui.set_store_index(s.store_index_url.clone().into());
+        ui.set_store_index(s.store_index_url.clone().into());
+    ui.set_pointer_size(s.pointer_size.clamp(24, 48) as i32);
+    ui.set_pointer_high_contrast(s.pointer_high_contrast);
+    ui.set_reduce_motion(s.reduce_motion);
+    ui.set_reduce_transparency(s.reduce_transparency);
+    ui.set_high_contrast(s.high_contrast);
+    ui.set_glass_quality(s.glass_quality.clone().into());
+    ui.set_wg_profile(s.wireguard_profile.clone().into());
 }
 
 fn read_settings(ui: &MainWindow, s: &mut Settings) {
+
     let text = |v: SharedString| v.to_string();
     s.tmdb_api_key = text(ui.get_tmdb_key()).trim().to_string();
     s.trakt_client_id = text(ui.get_trakt_client_id()).trim().to_string();
@@ -358,6 +473,92 @@ fn read_settings(ui: &MainWindow, s: &mut Settings) {
     s.sync.access_key = text(ui.get_sync_access_key()).trim().to_string();
     s.sync.secret_key = text(ui.get_sync_secret_key());
     s.store_index_url = text(ui.get_store_index()).trim().to_string();
+    let size = ui.get_pointer_size();
+    s.pointer_size = if matches!(size, 24 | 32 | 40 | 48) { size as u32 } else { 24 };
+    s.pointer_high_contrast = ui.get_pointer_high_contrast();
+    s.reduce_motion = ui.get_reduce_motion();
+    s.reduce_transparency = ui.get_reduce_transparency();
+    s.high_contrast = ui.get_high_contrast();
+    let glass = text(ui.get_glass_quality());
+    s.glass_quality = if matches!(glass.as_str(), "full" | "reduced" | "off") { glass } else { "full".into() };
+    s.wireguard_profile = text(ui.get_wg_profile()).trim().to_string();
+}
+
+/// Apply saved pointer, reading and glass choices to every view at once.
+fn apply_globals(ui: &MainWindow, s: &Settings) {
+    let pointer = ui.global::<PointerStyle>();
+    pointer.set_size(s.pointer_size.clamp(24, 48) as i32);
+    pointer.set_high_contrast(s.pointer_high_contrast);
+    let a11y = ui.global::<A11y>();
+    a11y.set_reduce_motion(s.reduce_motion);
+    a11y.set_reduce_transparency(s.reduce_transparency);
+    a11y.set_high_contrast(s.high_contrast);
+    a11y.set_glass_quality(SharedString::from(s.glass_quality.clone()));
+}
+
+fn apply_timer_ui(ui: &MainWindow, timer: &SessionTimer) {
+    ui.set_sleep_armed(timer.is_armed());
+    ui.set_sleep_status(timer.status_line().into());
+}
+
+fn fmhy_status_ui(ui: &MainWindow, st: &fmhy::CatalogueStatus) {
+    ui.set_fmhy_revision(st.revision.clone().into());
+    ui.set_fmhy_language(st.language.clone().into());
+    ui.set_fmhy_count(st.count.to_string().into());
+    ui.set_fmhy_loaded_from(format!("loaded from {}", st.loaded_from).into());
+    ui.set_fmhy_notice(st.notice.clone().into());
+}
+
+fn browser_status_ui(ui: &MainWindow, st: &browser::BrowserStatus) {
+    ui.set_browser_status(st.summary.clone().into());
+    ui.set_browser_version(st.browser_version.clone().into());
+    ui.set_browser_ubo_version(format!("{} (pinned signed add-on)", st.ublock_version).into());
+    ui.set_browser_ubo_path(st.ublock_path.clone().into());
+    ui.set_browser_ubo_ok(st.ublock_present && st.ublock_sha_ok);
+    ui.set_browser_policy_path(st.policy_path.clone().into());
+    ui.set_browser_policy_ok(st.policy_present);
+    ui.set_browser_lists(
+        st.lists
+            .iter()
+            .map(|(name, sha, bytes)| format!("{name} ({:.1} MB, sha256 {})", *bytes as f64 / 1_000_000.0, &sha[..sha.len().min(16)]))
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into(),
+    );
+}
+
+fn refresh_browser_info(weak: &Weak<MainWindow>) {
+    let weak = weak.clone();
+    thread::spawn(move || {
+        let st = browser::status();
+        let update = browser::update_channel_text();
+        let weak2 = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak2.upgrade() {
+                browser_status_ui(&ui, &st);
+                ui.set_browser_update_text(update.into());
+            }
+        });
+    });
+}
+
+fn refresh_fmhy_info(weak: &Weak<MainWindow>) {
+    let weak = weak.clone();
+    thread::spawn(move || {
+        match fmhy::status() {
+            Ok(st) => {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        fmhy_status_ui(&ui, &st);
+                        ui.set_fmhy_status(
+                            format!("Offline search ready. {} favourites · {} history items · {} custom links.", st.favourites, st.history, st.custom_links).into(),
+                        );
+                    }
+                });
+            }
+            Err(e) => show_status(&weak, format!("FMHY catalogue: {e}")),
+        }
+    });
 }
 
 fn show_status(ui: &Weak<MainWindow>, text: impl Into<String>) {
@@ -456,6 +657,10 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
     };
 
     entry.position_secs = entry.position_secs.max(0.0);
+    if let Ok(guard) = app.lock() {
+        guard.session.expired.store(false, Ordering::Release);
+        guard.session.film_active.store(true, Ordering::Release);
+    }
     let ui_hide = ui.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui_hide.upgrade() {
@@ -480,11 +685,6 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
         let (mut provider, mut provider_id) = (entry.provider.clone(), entry.provider_id.clone());
         let mut skip_done = false;
         let started = Instant::now();
-        let sleep_deadline = if settings_snapshot.sleep_minutes > 0 {
-            Some(Instant::now() + Duration::from_secs(settings_snapshot.sleep_minutes as u64 * 60))
-        } else {
-            None
-        };
         let mut last_save = Instant::now();
         let mut last_known = entry.position_secs;
 
@@ -492,11 +692,13 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
             if quit.load(Ordering::Relaxed) {
                 break;
             }
-            if let Some(deadline) = sleep_deadline {
-                if Instant::now() >= deadline {
-                    show_status(&ui, "Sleep timer: playback stopped.");
-                    break;
-                }
+            // The session timer is shared with the UI monitor and the browser.
+            // When it fires, stop this film, save the watch position and bring
+            // the Reel window back. This is not a user pause.
+            let sleep_stop = app.lock().map(|g| g.session.take_expired()).unwrap_or(false);
+            if sleep_stop {
+                show_status(&ui, "Sleep timer: playback stopped and watch position saved.");
+                break;
             }
             if !player.alive() {
                 break;
@@ -548,6 +750,7 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
         }
         player.stop();
         if let Ok(mut guard) = app.lock() {
+            guard.session.film_active.store(false, Ordering::Release);
             guard.watch.upsert(entry.clone());
             let _ = guard.watch.save();
             if guard.settings.sync.enabled && !entry.provider.is_empty() {
@@ -662,6 +865,232 @@ fn watch_display(weak: Weak<MainWindow>, first: (u32, u32)) {
     });
 }
 
+fn normalize_browser_url(input: &str) -> Option<String> {
+    let t = input.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("about:") || t.starts_with("file://") {
+        return Some(t.to_string());
+    }
+    if !t.contains(char::is_whitespace) && (t.contains('.') || t.starts_with("localhost") || t.contains(':')) {
+        return Some(format!("https://{t}"));
+    }
+    let mut encoded = String::new();
+    for b in t.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(b as char);
+        } else if b == b' ' {
+            encoded.push('+');
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(format!("https://duckduckgo.com/?q={encoded}"))
+}
+
+fn hide_reel_soon(weak: Weak<MainWindow>, delay_ms: u64, raise_browser: bool) {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(delay_ms));
+        if raise_browser {
+            browser::raise_window("firefox");
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                let _ = ui.hide();
+            }
+        });
+    });
+}
+
+fn open_browser_request(app: Arc<Mutex<App>>, weak: Weak<MainWindow>, url: Option<String>, history_id: Option<String>) {
+    if let Some(id) = history_id {
+        let _ = fmhy::record_history(&id);
+    }
+    let was_running = app.lock().map(|mut g| g.browser.running()).unwrap_or(false);
+    let result = {
+        let mut guard = match app.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        guard.browser.open(url.as_deref())
+    };
+    match result {
+        Ok(message) => {
+            let weak_ui = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak_ui.upgrade() {
+                    ui.set_status(message.into());
+                    if let Ok(mut g) = app.lock() {
+                        ui.set_browser_running(g.browser.running());
+                        ui.set_browser_paused(g.browser.is_paused());
+                    }
+                }
+            });
+            hide_reel_soon(weak, if was_running { 120 } else { 1400 }, true);
+        }
+        Err(e) => {
+            show_status(&weak, format!("Browser: {e}"));
+            refresh_browser_info(&weak);
+        }
+    }
+}
+
+fn timer_watch(app: Arc<Mutex<App>>, weak: Weak<MainWindow>) {
+    let mut was_running = app.lock().map(|mut g| g.browser.running()).unwrap_or(false);
+    loop {
+        thread::sleep(Duration::from_secs(1));
+        let (expired, film, browser_paused, paused_now, now_running) = {
+            let mut guard = match app.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            let expired = guard.session.poll_expired();
+            let film = guard.session.film_active.load(Ordering::Acquire);
+            let mut paused_now = false;
+            let now_running = guard.browser.running();
+            if expired && now_running {
+                paused_now = guard.browser.pause();
+            }
+            let browser_paused = guard.browser.is_paused();
+            (expired, film, browser_paused, paused_now, now_running)
+        };
+        // Closing the Firefox window returns to Reel; the background reader
+        // stays alive, and the next Open reuses the profile.
+        let browser_closed = was_running && !now_running;
+        was_running = now_running;
+        let weak2 = weak.clone();
+        let app2 = app.clone();
+        let sent = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak2.upgrade() {
+                if let Ok(mut g) = app2.lock() {
+                    apply_timer_ui(&ui, &g.session);
+                    ui.set_browser_running(g.browser.running());
+                    ui.set_browser_paused(browser_paused || g.browser.is_paused());
+                }
+                if browser_closed {
+                    let _ = ui.show();
+                    ui.set_view(0);
+                    let _ = browser::raise_window("reel");
+                    ui.set_status("Firefox closed. Back in Reel.".into());
+                }
+                if expired {
+                    if paused_now {
+                        ui.set_status("Sleep timer: browser paused. Its page is kept.".into());
+                    } else if !film {
+                        ui.set_status("Sleep timer finished.".into());
+                    }
+                }
+            }
+        });
+        if sent.is_err() {
+            break;
+        }
+    }
+}
+
+fn osk_special_char(key: &str) -> Option<char> {
+    match key {
+        "Backspace" => Some('\u{8}'),
+        "Return" | "Enter" => Some('\n'),
+        "Tab" => Some('\t'),
+        "Escape" => Some('\u{1b}'),
+        " " | "Space" => Some(' '),
+        "Up" | "UpArrow" => Some('\u{F700}'),
+        "Down" | "DownArrow" => Some('\u{F701}'),
+        "Left" | "LeftArrow" => Some('\u{F702}'),
+        "Right" | "RightArrow" => Some('\u{F703}'),
+        "Home" => Some('\u{F729}'),
+        "End" => Some('\u{F72B}'),
+        "PageUp" => Some('\u{F72C}'),
+        "PageDown" => Some('\u{F72D}'),
+        _ => None,
+    }
+}
+
+fn send_osk_key(ui: &MainWindow, app: &Arc<Mutex<App>>, key: &str) {
+    if key == "Shift" {
+        let mut state = false;
+        if let Ok(mut guard) = app.lock() {
+            guard.shift = !guard.shift;
+            state = guard.shift;
+        }
+        ui.set_status(if state { "Shift on for the next character." } else { "Shift off." }.into());
+        return;
+    }
+    let shifted = app.lock().map(|g| g.shift).unwrap_or(false);
+    if shifted {
+        if let Ok(mut guard) = app.lock() {
+            guard.shift = false;
+        }
+    }
+    let actual: String = if key.chars().count() == 1 {
+        if shifted {
+            key.to_uppercase()
+        } else {
+            key.to_string()
+        }
+    } else {
+        key.to_string()
+    };
+    let is_single = actual.chars().count() == 1;
+    let special = osk_special_char(&actual);
+    // In the booted image xdotool delivers the key to the focused X window
+    // and Slint routes it to the focused TextInput, so the caret position and
+    // password masking stay correct. Without xdotool (dev runs) dispatch the
+    // same key event into Slint instead.
+    let xdo_special = match actual.as_str() {
+        "Backspace" => Some("BackSpace"),
+        "Return" | "Enter" => Some("Return"),
+        "Tab" => Some("Tab"),
+        "Escape" => Some("Escape"),
+        " " => Some("space"),
+        "Up" | "UpArrow" => Some("Up"),
+        "Down" | "DownArrow" => Some("Down"),
+        "Left" | "LeftArrow" => Some("Left"),
+        "Right" | "RightArrow" => Some("Right"),
+        "Home" => Some("Home"),
+        "End" => Some("End"),
+        "PageUp" => Some("Page_Up"),
+        "PageDown" => Some("Page_Down"),
+        _ => None,
+    };
+    let sent = if is_single && !actual.chars().next().map(|c| c.is_control()).unwrap_or(false) {
+        std::process::Command::new("xdotool")
+            .args(["type", "--delay", "8", "--", actual.as_str()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    } else if let Some(name) = xdo_special {
+        std::process::Command::new("xdotool")
+            .args(["key", "--clearmodifiers", name])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if sent {
+        return;
+    }
+    let ch = if is_single {
+        actual.chars().next()
+    } else {
+        special
+    };
+    if let Some(ch) = ch {
+        let mut buf = [0u8; 4];
+        let text: SharedString = ch.encode_utf8(&mut buf).to_string().into();
+        ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text });
+    }
+}
+
 pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
     // The scale must be set before Slint creates its window.
     let screen = kiosk_screen();
@@ -671,6 +1100,7 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
             std::env::set_var("SLINT_SCALE_FACTOR", format!("{:.3}", display::scale_for(w, h)));
         }
     }
+    system::start_background_probes();
     let app = Arc::new(Mutex::new(App::new(gpu.clone(), compat_reason.clone())));
     let ui = MainWindow::new().map_err(|e| format!("window: {e}"))?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -699,6 +1129,9 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         ui.set_boot_facts(ModelRc::new(VecModel::from(boot_facts)));
         ui.set_boot_arch(guard.gpu.arch.clone().into());
         set_settings_fields(&ui, &guard.settings);
+        apply_globals(&ui, &guard.settings);
+        apply_timer_ui(&ui, &guard.session);
+        ui.set_browser_update_text(browser::update_channel_text().into());
         refresh_lists(&guard, &ui);
         ui.set_extensions(ModelRc::new(VecModel::from(ext_rows(&guard))));
         ui.set_shares(ModelRc::new(VecModel::from(share_rows(&guard))));
@@ -715,10 +1148,18 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         ui.on_nav(move |view| {
             if let Some(ui) = weak.upgrade() {
                 ui.set_view(view);
-                if let Ok(guard) = app.lock() {
+                if let Ok(mut guard) = app.lock() {
                     ui.set_shares(ModelRc::new(VecModel::from(share_rows(&guard))));
                     ui.set_extensions(ModelRc::new(VecModel::from(ext_rows(&guard))));
+                    ui.set_browser_running(guard.browser.running());
+                    ui.set_browser_paused(guard.browser.is_paused());
                 }
+            }
+            if view == 3 {
+                refresh_fmhy_info(&weak);
+            }
+            if view == 5 {
+                refresh_browser_info(&weak);
             }
         });
     }
@@ -934,7 +1375,13 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         ui.on_save_settings(move || {
             let Some(ui) = weak.upgrade() else { return };
             let mut guard = app.lock().unwrap();
+            let old_sleep = guard.settings.sleep_minutes;
             read_settings(&ui, &mut guard.settings);
+            apply_globals(&ui, &guard.settings);
+            if guard.settings.sleep_minutes != old_sleep {
+                guard.session.arm(guard.settings.sleep_minutes);
+            }
+            apply_timer_ui(&ui, &guard.session);
             match guard.settings.save() {
                 Ok(()) => ui.set_status("Settings saved on the stick.".into()),
                 Err(e) => ui.set_status(format!("Cannot save settings: {e}").into()),
@@ -1194,14 +1641,320 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
     {
         let app = app.clone();
         ui.on_quit_app(move || {
-            if let Ok(guard) = app.lock() {
+            if let Ok(mut guard) = app.lock() {
                 guard.quit.store(true, Ordering::Relaxed);
+                guard.browser.close();
             }
             if std::env::var("REEL_LIVE").ok().as_deref() == Some("1") {
                 // A live stick has no login. Quit means power off.
                 let _ = std::process::Command::new("poweroff").arg("-f").status();
             }
             slint::quit_event_loop().ok();
+        });
+    }
+
+    // Browser mode: open Firefox (or raise it), pause/resume, return.
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_open_browser(move |input| {
+            let url = normalize_browser_url(&input);
+            open_browser_request(app.clone(), weak.clone(), url, None);
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_return_to_browser(move || {
+            let result = {
+                let mut guard = match app.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+                guard.browser.open(None)
+            };
+            match result {
+                Ok(msg) => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_status(msg.into());
+                        if let Ok(mut g) = app.lock() {
+                            ui.set_browser_running(g.browser.running());
+                            ui.set_browser_paused(g.browser.is_paused());
+                        }
+                    }
+                    hide_reel_soon(weak.clone(), 120, true);
+                }
+                Err(e) => show_status(&weak, format!("Browser: {e}")),
+            }
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_browser_pause_toggle(move || {
+            let (paused, running, message) = {
+                let mut guard = match app.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+                if !guard.browser.running() {
+                    (false, false, "Open the browser first.".to_string())
+                } else if guard.browser.is_paused() {
+                    let ok = guard.browser.resume();
+                    (guard.browser.is_paused(), true, if ok { "Browser resumed. Its page is still open.".into() } else { "Could not resume the browser process.".into() })
+                } else {
+                    let ok = guard.browser.pause();
+                    (guard.browser.is_paused(), true, if ok { "Browser paused. Its page is kept.".into() } else { "Could not pause the browser process.".into() })
+                }
+            };
+            if let Some(ui) = weak.upgrade() {
+                ui.set_browser_paused(paused);
+                ui.set_browser_running(running);
+                ui.set_status(message.into());
+            }
+        });
+    }
+    // FMHY catalogue: search offline across catalogue, library and watch
+    // history; explicit refresh keeps the old working copy on failure.
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_fmhy_search(move |query| {
+            let q = query.trim().to_string();
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_fmhy_query(q.clone().into());
+            if q.is_empty() {
+                ui.set_fmhy_results(ModelRc::new(VecModel::from(Vec::<SearchRow>::new())));
+                ui.set_fmhy_status("Type a word to search FMHY, the library and watch history.".into());
+                return;
+            }
+            ui.set_fmhy_status("Searching the installed catalogue and local files…".into());
+            let app = app.clone();
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let catalogue = fmhy::load().ok().map(|(c, _)| c);
+                let (media, watch) = match app.lock() {
+                    Ok(g) => (g.media.clone(), g.watch.clone()),
+                    Err(_) => (Vec::new(), WatchState::default()),
+                };
+                let hits = fmhy::search(catalogue.as_ref(), &media, &watch, &q, 8);
+                let rows: Vec<SearchRow> = hits
+                    .iter()
+                    .map(|h| SearchRow {
+                        id: h.id.clone().into(),
+                        title: h.title.clone().into(),
+                        detail: if h.detail.is_empty() { h.category.clone() } else { h.detail.clone() }.into(),
+                        category: h.category.clone().into(),
+                        url: h.url.clone().into(),
+                        kind: h.kind.label().into(),
+                        action: h.action.into(),
+                        playable: h.playable_id.is_some(),
+                    })
+                    .collect();
+                let count = rows.len();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_fmhy_results(ModelRc::new(VecModel::from(rows)));
+                        ui.set_fmhy_status(
+                            if count == 0 {
+                                "No matches. Try a shorter word, or refresh the catalogue when online.".to_string()
+                            } else {
+                                format!("{count} results. Green Play items are local. Catalogue links open in Firefox; an opened page is not a watched film.")
+                            }
+                            .into(),
+                        );
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_fmhy_refresh(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_fmhy_status("Fetching the official FMHY catalogue. The current copy stays in use if this fails…".into());
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let result = fmhy::refresh();
+                let failed = result.is_err();
+                let weak2 = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak2.upgrade() {
+                        match &result {
+                            Ok(st) => {
+                                fmhy_status_ui(&ui, st);
+                                ui.set_fmhy_status(format!("Catalogue updated to revision {} · {} entries · {}.", st.revision, st.count, st.language).into());
+                            }
+                            Err(e) => ui.set_fmhy_status(format!("Refresh failed: {e}. The previous working copy and user data were kept.").into()),
+                        }
+                    }
+                });
+                if failed {
+                    refresh_fmhy_info(&weak);
+                }
+            });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_fmhy_action(move |id, action, url, title| {
+            let id = id.to_string();
+            let action = action.to_string();
+            let url = url.to_string();
+            let title = title.to_string();
+            let lower = url.to_lowercase();
+            if lower.starts_with("magnet:") || lower.ends_with(".torrent") {
+                // Never join a swarm or start a download without an explicit
+                // confirmation. Put the link in the handoff field instead.
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_magnet(url.into());
+                    ui.set_fmhy_handoff(format!("Handoff ready for “{title}”. Check the title and episode, then press Stream in Library. Nothing is added to the swarm until you press Stream.").into());
+                    ui.set_view(1);
+                    ui.set_status("Magnet handoff ready. Confirm the title and press Stream.".into());
+                }
+                return;
+            }
+            if action == "play" || action == "resume" {
+                start_playback(app.clone(), weak.clone(), id);
+                return;
+            }
+            // Catalogue entry: open in Firefox with full uBlock Origin. Track
+            // none of the browser history; only record catalogue history.
+            let norm = normalize_browser_url(&url);
+            open_browser_request(app.clone(), weak.clone(), norm, Some(id));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_fmhy_use_handoff(move |url, title| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_magnet(url);
+                ui.set_fmhy_handoff(format!("Handoff ready for “{title}”. Check the title and episode, then press Stream in Library. Reel does not start a torrent from a listing.").into());
+                ui.set_view(1);
+                ui.set_status("Handoff ready. Confirm the title and press Stream.".into());
+            }
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_sleep_apply(move |minutes| {
+            let parsed = minutes.trim().parse::<u32>();
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(minutes) = parsed else {
+                ui.set_status("Sleep timer: enter whole minutes, for example 30.".into());
+                apply_timer_ui(&ui, &app.lock().unwrap().session);
+                return;
+            };
+            if minutes > 24 * 60 {
+                ui.set_status("Sleep timer: use 1440 minutes or fewer.".into());
+                return;
+            }
+            if let Ok(mut guard) = app.lock() {
+                guard.settings.sleep_minutes = minutes;
+                let _ =                 guard.settings.save();
+                if minutes == 0 {
+                    guard.session.clear();
+                } else {
+                    guard.session.arm(minutes);
+                }
+                apply_timer_ui(&ui, &guard.session);
+
+            }
+            ui.set_sleep_minutes(minutes.to_string().into());
+            ui.set_status(if minutes == 0 { "Sleep timer cleared.".into() } else { format!("Sleep timer set for {minutes} minutes. It stops a film and saves its position, or pauses the browser and keeps its page.").into() });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_sleep_clear(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let resumed = {
+                let mut guard = match app.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+                guard.settings.sleep_minutes = 0;
+                let _ = guard.settings.save();
+                guard.session.clear();
+                let paused = guard.browser.is_paused();
+                let resumed = if paused { guard.browser.resume() } else { false };
+                apply_timer_ui(&ui, &guard.session);
+                ui.set_browser_paused(guard.browser.is_paused());
+                resumed
+            };
+            ui.set_sleep_minutes("0".into());
+            ui.set_sleep_armed(false);
+            ui.set_sleep_status("Sleep timer off".into());
+            ui.set_status(if resumed { "Sleep timer cleared. Browser resumed. Its page was kept.".into() } else { "Sleep timer cleared.".into() });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_wireguard_action(move |start| {
+            let Some(ui) = weak.upgrade() else { return };
+            let profile = ui.get_wg_profile().trim().to_string();
+            if start && profile.is_empty() {
+                ui.set_status("WireGuard: type a profile name from the stick first.".into());
+                return;
+            }
+            if start {
+                if let Ok(mut guard) = app.lock() {
+                    guard.settings.wireguard_profile = profile.clone();
+                    let _ = guard.settings.save();
+                }
+            }
+            ui.set_status(if start { "Starting the WireGuard tunnel..." } else { "Stopping the WireGuard tunnel..." }.into());
+            let weak = weak.clone();
+            thread::spawn(move || {
+                let result = if start { system::wireguard_up(&profile) } else { system::wireguard_down() };
+                match result {
+                    Ok(msg) => {
+                        show_status(&weak, msg.clone());
+                        refresh_after(&weak, msg);
+                    }
+                    Err(e) => {
+                        show_status(&weak, format!("WireGuard: {e}"));
+                        refresh_after(&weak, format!("WireGuard: {e}"));
+                    }
+                }
+            });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_osk_key(move |key| {
+            if let Some(ui) = weak.upgrade() {
+                send_osk_key(&ui, &app, &key);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_osk_hide(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Osk>().set_open(false);
+            }
+        });
+    }
+
+    // The Back to Reel bookmark calls this loopback bridge. It only raises the
+    // Reel window; Firefox stays open with all tabs and the current page.
+    {
+        let weak = ui.as_weak();
+        let _ = browser::spawn_bridge(move || {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let _ = ui.show();
+                    ui.set_view(0);
+                    let _ = browser::raise_window("reel");
+                }
+            });
         });
     }
 
@@ -1224,6 +1977,15 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
     }
 
     start_monitor(ui.as_weak());
+    {
+        // The sleep-timer and browser watcher sleeps in a loop, so it must not
+        // run on the main thread: the Slint event loop starts just below.
+        let app = app.clone();
+        let weak = ui.as_weak();
+        thread::spawn(move || timer_watch(app, weak));
+    }
+    refresh_browser_info(&ui.as_weak());
+    refresh_fmhy_info(&ui.as_weak());
     if let Some(screen) = screen {
         watch_display(ui.as_weak(), screen);
     }

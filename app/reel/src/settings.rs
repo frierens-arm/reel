@@ -132,6 +132,35 @@ pub struct Settings {
     pub compat_force: bool,
     #[serde(default)]
     pub remember_last: bool,
+    /// Pointer size in logical pixels at 1x display scale. 24 is the
+    /// conventional desktop size; 32 and 40 help on a TV or touch screen.
+    #[serde(default = "default_pointer_size")]
+    pub pointer_size: u32,
+    /// Draw the higher-contrast pointer (white/yellow on a dark keyline).
+    #[serde(default)]
+    pub pointer_high_contrast: bool,
+    /// Accessibility and glass preferences. They are saved on the stick so
+    /// they survive a restart and apply to every view.
+    #[serde(default)]
+    pub reduce_motion: bool,
+    #[serde(default)]
+    pub reduce_transparency: bool,
+    #[serde(default)]
+    pub high_contrast: bool,
+    /// "full", "reduced" or "off". Controls the liquid-glass renderer.
+    #[serde(default = "default_glass")]
+    pub glass_quality: String,
+    /// Last WireGuard profile the user started. An empty value never starts
+    /// a tunnel; a profile on the stick alone is not enough.
+    #[serde(default)]
+    pub wireguard_profile: String,
+}
+
+fn default_pointer_size() -> u32 {
+    24
+}
+fn default_glass() -> String {
+    "full".into()
 }
 
 fn default_font() -> String {
@@ -171,6 +200,13 @@ impl Default for Settings {
             enabled_extensions: Vec::new(),
             compat_force: false,
             remember_last: true,
+            pointer_size: default_pointer_size(),
+            pointer_high_contrast: false,
+            reduce_motion: false,
+            reduce_transparency: false,
+            high_contrast: false,
+            glass_quality: default_glass(),
+            wireguard_profile: String::new(),
         }
     }
 }
@@ -229,12 +265,27 @@ mod tests {
         s.wifi_ssid = "home".into();
         s.wifi_password = "secret".into();
         s.enabled_extensions.push("intro-db".into());
+        s.pointer_size = 32;
+        s.pointer_high_contrast = true;
+        s.reduce_motion = true;
+        s.reduce_transparency = true;
+        s.high_contrast = true;
+        s.glass_quality = "reduced".into();
         s.save().unwrap();
         let back = Settings::load();
         assert_eq!(back.tmdb_api_key, "x");
         assert_eq!(back.wifi_ssid, "home");
         assert_eq!(back.wifi_password, "secret");
         assert_eq!(back.enabled_extensions, vec!["intro-db".to_string()]);
+        assert_eq!(back.pointer_size, 32);
+        assert!(back.pointer_high_contrast && back.reduce_motion && back.reduce_transparency && back.high_contrast);
+        assert_eq!(back.glass_quality, "reduced");
+        // Older settings files have none of the new keys and still load.
+        let old = r#"{"subtitle_font":"Sans","subtitle_size":44}"#;
+        let parsed: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.pointer_size, 24);
+        assert_eq!(parsed.glass_quality, "full");
+        assert!(!parsed.reduce_motion);
         let _ = std::fs::remove_dir_all(&dir);
         std::env::remove_var("REEL_STATE_DIR");
     }

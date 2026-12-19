@@ -7,6 +7,7 @@
 use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,30 @@ pub struct NetState {
     pub signal: i32,
     pub wired: bool,
     pub ip: String,
+    /// Interface name, kind ("wifi", "ethernet" or "none") and link state.
+    pub iface: String,
+    pub iface_kind: String,
+    pub iface_state: String,
+    /// IPv4 address with prefix, for example 192.168.1.42/24.
+    pub addr: String,
+    /// Separate facts: DHCP or static method, gateway and DNS servers.
+    pub dhcp_method: String,
+    pub gateway: String,
+    pub dns: String,
+    /// HTTP reachability probe. None means not measured yet.
+    pub probe_ok: Option<bool>,
+    pub probe_code: i32,
+    pub probe_at: String,
+    pub probe_detail: String,
+    /// Last measured probe, kept so an offline screen can show its time.
+    pub last_ok: Option<bool>,
+    pub last_at: String,
+    pub last_detail: String,
+    /// WireGuard interface state. An up interface is not proof that all
+    /// traffic uses the tunnel; the internet probe is reported separately.
+    pub wg_iface: String,
+    pub wg_text: String,
+    pub wg_up: bool,
     /// NetworkManager's general connectivity: full, limited, portal or none.
     pub connectivity: String,
 }
@@ -30,6 +55,8 @@ pub struct Status {
     pub battery_pct: i32,
     pub battery_charging: bool,
     pub battery_text: String,
+    pub has_battery: bool,
+    pub ac_online: Option<bool>,
     pub wifi_on: bool,
     pub wifi_strength: i32,
     pub bt_on: bool,
@@ -39,6 +66,17 @@ pub struct Status {
     pub uptime_text: String,
     pub net_text: String,
     pub ip: String,
+    pub iface_text: String,
+    pub iface_kind: String,
+    pub addr_text: String,
+    pub dhcp_text: String,
+    pub internet_text: String,
+    pub internet_short: String,
+    pub probe_ok: Option<bool>,
+    pub probe_at: String,
+    pub last_probe_text: String,
+    pub wg_text: String,
+    pub wg_up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -287,15 +325,24 @@ fn read_number(path: &std::path::Path) -> Option<i64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-fn battery() -> (i32, bool, String) {
+pub fn battery() -> BatteryInfo {
     let mut percent: Option<i32> = None;
     let mut charging = false;
     let mut status = String::new();
+    let mut ac_online: Option<bool> = None;
     if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
         for entry in entries.flatten() {
             let base = entry.path();
             let kind = fs::read_to_string(base.join("type")).unwrap_or_default();
-            if kind.trim() != "Battery" {
+            let kind = kind.trim();
+            if kind == "Mains" || kind == "USB" {
+                if let Some(online) = read_number(&base.join("online")) {
+                    let on = online > 0;
+                    ac_online = Some(ac_online.unwrap_or(false) || on);
+                }
+                continue;
+            }
+            if kind != "Battery" {
                 continue;
             }
             let capacity = read_number(&base.join("capacity"))
@@ -327,8 +374,293 @@ fn battery() -> (i32, bool, String) {
         }
     }
     match percent {
-        Some(p) => (p.clamp(0, 100), charging, status.to_lowercase()),
-        None => (-1, false, "AC power".into()),
+        Some(p) => {
+            let lower = status.to_lowercase();
+            if lower == "charging" || lower == "full" {
+                charging = lower == "charging";
+            }
+            let state = match lower.as_str() {
+                "" => String::new(),
+                "discharging" => "discharging".into(),
+                "not charging" => "not charging".into(),
+                other => other.to_string(),
+            };
+            BatteryInfo { has_battery: true, percent: p.clamp(0, 100), charging, status: state, ac_online }
+        }
+        None => BatteryInfo { has_battery: false, percent: -1, charging: false, status: String::new(), ac_online },
+    }
+}
+
+// -- internet probe -----------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+struct Probe {
+    ok: Option<bool>,
+    code: i32,
+    at: String,
+    detail: String,
+}
+
+static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
+static PROBE_RUNNING: AtomicBool = AtomicBool::new(false);
+const PROBE_TTL: Duration = Duration::from_secs(15);
+const PROBE_URL: &str = "https://connectivitycheck.gstatic.com/generate_204";
+
+fn now_hm() -> String {
+    clock_now().0
+}
+
+/// Run one reachability probe. This is the only test that claims the internet
+/// works; an interface state or a WireGuard handshake alone is not enough.
+pub fn run_probe() -> (bool, i32, String) {
+    let out = run(&["curl", "-sS", "-L", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", PROBE_URL]);
+    let result = match out {
+        Some(text) => {
+            let code: i32 = text.trim().parse().unwrap_or(0);
+            if code == 204 || code == 200 {
+                (true, code, format!("Internet reachable (HTTP {code})"))
+            } else if code >= 300 && code < 400 {
+                (false, code, format!("No internet: redirect (HTTP {code}); sign-in or captive portal?"))
+            } else {
+                (false, code, format!("No internet: HTTP {code}"))
+            }
+        }
+        None => (false, 0, "No internet: probe got no response".to_string()),
+    };
+    let at = now_hm();
+    if let Ok(mut guard) = PROBE.lock() {
+        *guard = Some(Probe { ok: Some(result.0), code: result.1, at, detail: result.2.clone() });
+    }
+    result
+}
+
+/// Ask a background thread for a fresh probe when the cached one is old.
+/// Never blocks the caller, so the drawing thread and status worker stay quick.
+pub fn request_probe() {
+    let stale = PROBE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|p| p.at.clone()))
+        .map(|_| {
+            // Store the instant separately; comparing minute strings is enough
+            // for the display but not for TTL, so use the running flag + age.
+            false
+        })
+        .unwrap_or(true);
+    let old = LAST_PROBE_START
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .map(|at| at.elapsed() >= PROBE_TTL)
+        .unwrap_or(true);
+    if (!stale && !old) || PROBE_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut g) = LAST_PROBE_START.lock() {
+        *g = Some(Instant::now());
+    }
+    std::thread::spawn(|| {
+        let _ = run_probe();
+        PROBE_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+static LAST_PROBE_START: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Start the slow background checks (internet reachability and WireGuard)
+/// once per session. They never run on the UI thread.
+pub fn start_background_probes() {
+    request_probe();
+    // Refresh it for as long as the process lives.
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(4));
+        request_probe();
+    });
+}
+
+fn probe_snapshot() -> Option<Probe> {
+    PROBE.lock().ok().and_then(|g| g.clone())
+}
+
+fn read_dns() -> String {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(text) = fs::read_to_string("/etc/resolv.conf") {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("nameserver") {
+                let addr = rest.trim();
+                if !addr.is_empty() && !out.iter().any(|x| x == addr) {
+                    out.push(addr.to_string());
+                }
+            }
+            if out.len() >= 3 {
+                break;
+            }
+        }
+    }
+    out.join(", ")
+}
+
+fn pick_cidr(text: &str) -> String {
+    let mut tokens = text.split_whitespace();
+    while let Some(token) = tokens.next() {
+        if token == "inet" {
+            if let Some(addr) = tokens.next() {
+                if addr.contains('.') {
+                    return addr.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn default_gateway(iface: &str) -> String {
+    let mut args = vec!["ip", "-4", "route", "show", "default"];
+    if !iface.is_empty() {
+        args.extend(["dev", iface]);
+    }
+    if let Some(text) = run(&args) {
+        let tokens: Vec<&str> = text.split_whitespace().collect();
+        for pair in tokens.windows(2) {
+            if pair[0] == "via" {
+                return pair[1].to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn interface_fallback() -> (String, String, String) {
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/class/net") {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name != "lo" {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    // Prefer an interface that is up and has an IPv4 address.
+    let mut best: Option<(String, String, String)> = None;
+    for name in names {
+        let base = format!("/sys/class/net/{name}");
+        let kind = if std::path::Path::new(&format!("{base}/wireless")).exists() { "wifi" } else { "ethernet" };
+        let state = fs::read_to_string(format!("{base}/operstate")).unwrap_or_default().trim().to_string();
+        let addr = run(&["ip", "-4", "-o", "addr", "show", "dev", &name, "scope", "global"])
+            .map(|t| pick_cidr(&t))
+            .unwrap_or_default();
+        let candidate = (name.clone(), kind.to_string(), state.clone());
+        if !addr.is_empty() && state == "up" {
+            return candidate;
+        }
+        if best.is_none() && (state == "up" || !addr.is_empty() || kind == "ethernet") {
+            best = Some(candidate);
+        }
+    }
+    best.unwrap_or((String::new(), "none".into(), "unavailable".into()))
+}
+
+/// Read WireGuard's observable state. `wg show` reports whether an interface
+/// exists and when its last handshake happened; it does not prove that all
+/// traffic, DNS or WebRTC queries use the tunnel.
+pub fn wireguard_state() -> (String, bool, String) {
+    let Some(text) = run(&["wg", "show", "interfaces"]) else {
+        return (String::new(), false, "WireGuard not available".into());
+    };
+    let iface = text.split_whitespace().next().unwrap_or("").to_string();
+    if iface.is_empty() {
+        return (String::new(), false, "WireGuard off (no tunnel interface)".into());
+    }
+    let mut newest: u64 = 0;
+    if let Some(hs) = run(&["wg", "show", &iface, "latest-handshakes"]) {
+        for line in hs.lines() {
+            if let Some(value) = line.split_whitespace().last().and_then(|v| v.parse::<u64>().ok()) {
+                newest = newest.max(value);
+            }
+        }
+    }
+    let now = unsafe { libc::time(std::ptr::null_mut()) }.max(0) as u64;
+    let handshake = if newest == 0 {
+        "no handshake yet".to_string()
+    } else {
+        let age = now.saturating_sub(newest);
+        if age < 120 {
+            format!("handshake {age}s ago")
+        } else {
+            format!("last handshake {}m ago", age / 60)
+        }
+    };
+    (
+        iface.clone(),
+        true,
+        format!("WireGuard interface {iface} up · {handshake} · traffic route is not proven; internet probe is separate"),
+    )
+}
+
+pub fn wireguard_up(profile: &str) -> Result<String, String> {
+    let profile = profile.trim();
+    if profile.is_empty() || profile.contains("..") || profile.starts_with('/') {
+        return Err("profile name is not valid".into());
+    }
+    let path = crate::settings::state_dir().join(profile);
+    if !path.is_file() {
+        return Err(format!("profile {profile} was not found in the state folder"));
+    }
+    let out = run_input(&["wg-quick", "up", path.to_string_lossy().as_ref()], "", "20")?;
+    let _ = out;
+    Ok(format!("WireGuard started from {profile}. The internet probe is reported separately."))
+}
+
+pub fn wireguard_down() -> Result<String, String> {
+    let (iface, up, _) = wireguard_state();
+    if !up || iface.is_empty() {
+        return Ok("WireGuard is already off.".into());
+    }
+    let _ = run_input(&["wg-quick", "down", &iface], "", "20")?;
+    Ok(format!("WireGuard interface {iface} stopped."))
+}
+
+pub fn wireguard_profiles() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(crate::settings::state_dir()) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".conf") {
+                out.push(name);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BatteryInfo {
+    pub has_battery: bool,
+    pub percent: i32,
+    pub charging: bool,
+    pub status: String,
+    pub ac_online: Option<bool>,
+}
+
+impl BatteryInfo {
+    pub fn text(&self) -> String {
+        if self.has_battery {
+            let state = if self.charging {
+                "charging".to_string()
+            } else if self.status.is_empty() {
+                "on battery".to_string()
+            } else {
+                self.status.clone()
+            };
+            format!("{}% · {state}", self.percent)
+        } else if self.ac_online == Some(true) {
+            "AC power · No battery".to_string()
+        } else {
+            "No battery".to_string()
+        }
     }
 }
 
@@ -393,28 +725,162 @@ fn read_network() -> NetState {
             }
         }
     }
-    if let Some(text) = run(&["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]) {
+    let mut connection = String::new();
+    if let Some(text) = run(&["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"]) {
         for line in text.lines() {
             let f = split_terse(line);
-            if f.len() >= 3 && f[1] == "ethernet" && f[2] == "connected" {
-                net.wired = true;
+            if f.len() < 3 {
+                continue;
+            }
+            let connected_kind = match f[1].as_str() {
+                "ethernet" => "ethernet",
+                "wifi" => "wifi",
+                _ => continue,
+            };
+            let state = f[2].to_lowercase();
+            if state.starts_with("connected") || (state == "connected" ) {
+                if connected_kind == "ethernet" {
+                    net.wired = true;
+                }
+                if net.iface.is_empty() || connected_kind == "ethernet" {
+                    net.iface = f[0].clone();
+                    net.iface_kind = connected_kind.to_string();
+                    net.iface_state = if state.starts_with("connected (externally)") { "connected (externally)".into() } else { "connected".into() };
+                    connection = f.get(3).cloned().unwrap_or_default();
+                }
+            } else if net.iface.is_empty() && f[1] == "wifi" && state.contains("disconnected") {
+                net.iface = f[0].clone();
+                net.iface_kind = "wifi".into();
+                net.iface_state = "disconnected".into();
+            } else if net.iface.is_empty() && f[1] == "ethernet" && (state == "unavailable" || state == "unmanaged") {
+                // Keep as a candidate only when no interface has been found.
+                if net.iface_kind.is_empty() {
+                    net.iface = f[0].clone();
+                    net.iface_kind = "ethernet".into();
+                    net.iface_state = state.clone();
+                }
             }
         }
     }
-    if net.wired || !net.ssid.is_empty() {
-        let text = run(&["ip", "-4", "-o", "addr", "show", "scope", "global"])
-            .or_else(|| run(&["hostname", "-I"]))
-            .unwrap_or_default();
-        net.ip = pick_ipv4(&text);
-        if net.ip.is_empty() {
+    if net.iface.is_empty() {
+        let (iface, kind, state) = interface_fallback();
+        net.iface = iface;
+        net.iface_kind = kind;
+        net.iface_state = state;
+        if net.iface_kind == "ethernet" && net.iface_state == "up" {
+            net.wired = true;
+        }
+    }
+    if net.iface_kind.is_empty() {
+        net.iface_kind = "none".into();
+    }
+    // Address: ask for the chosen interface first so a second NIC cannot hide
+    // the real link address. Even when DHCP fails, a static or link-local
+    // address is shown as its own fact.
+    let addr_text = if !net.iface.is_empty() {
+        run(&["ip", "-4", "-o", "addr", "show", "dev", &net.iface])
+            .or_else(|| run(&["ip", "-4", "-o", "addr", "show", "scope", "global"]))
+            .unwrap_or_default()
+    } else {
+        run(&["ip", "-4", "-o", "addr", "show", "scope", "global"]).unwrap_or_default()
+    };
+    net.addr = pick_cidr(&addr_text);
+    net.ip = net.addr.split('/').next().unwrap_or("").to_string();
+    if net.ip.is_empty() && (net.wired || !net.ssid.is_empty()) {
+        if let Some(text) = run(&["hostname", "-I"]) {
             net.ip = text
                 .split_whitespace()
                 .find(|t| t.parse::<std::net::Ipv4Addr>().is_ok())
                 .unwrap_or("")
                 .to_string();
+            net.addr = net.ip.clone();
         }
     }
+    net.gateway = if net.addr.is_empty() && !net.iface_state.starts_with("connected") {
+        String::new()
+    } else {
+        default_gateway(&net.iface)
+    };
+    net.dns = if net.addr.is_empty() { String::new() } else { read_dns() };
+    net.dhcp_method = if connection.is_empty() {
+        String::new()
+    } else {
+        run(&["nmcli", "-t", "-f", "ipv4.method", "connection", "show", &connection])
+            .map(|t| t.trim().trim_start_matches("ipv4.method:").to_string())
+            .unwrap_or_default()
+    };
+    let probe = probe_snapshot().unwrap_or_default();
+    net.probe_ok = probe.ok;
+    net.probe_code = probe.code;
+    net.probe_at = probe.at.clone();
+    net.probe_detail = probe.detail.clone();
+    if probe.ok.is_some() {
+        net.last_ok = probe.ok;
+        net.last_at = probe.at.clone();
+        net.last_detail = probe.detail.clone();
+    }
+    let (wg_iface, wg_up, wg_text) = wireguard_state();
+    net.wg_iface = wg_iface;
+    net.wg_up = wg_up;
+    net.wg_text = wg_text;
     net
+}
+
+/// Human-readable separate network facts for the status panel and bug report.
+pub fn network_facts(net: &NetState) -> (String, String, String, String, String, String) {
+    let iface = if net.iface.is_empty() {
+        "No network interface".to_string()
+    } else {
+        let kind = match net.iface_kind.as_str() {
+            "wifi" => "Wi-Fi",
+            "ethernet" => "Ethernet",
+            _ => "network",
+        };
+        let state = if net.iface_state.is_empty() { "unknown" } else { &net.iface_state };
+        format!("{} ({}) · {}", net.iface, kind, state)
+    };
+    let addr = if net.addr.is_empty() {
+        if net.iface.is_empty() { "No address".to_string() } else { "No IPv4 address".to_string() }
+    } else {
+        net.addr.clone()
+    };
+    let method = match net.dhcp_method.as_str() {
+        "auto" => "DHCP (automatic)".to_string(),
+        "manual" => "Static (manual)".to_string(),
+        "disabled" => "IPv4 disabled".to_string(),
+        "" => "DHCP method unknown".to_string(),
+        other => other.to_string(),
+    };
+    let mut extra: Vec<String> = Vec::new();
+    if !net.gateway.is_empty() { extra.push(format!("gateway {}", net.gateway)); }
+    if !net.dns.is_empty() { extra.push(format!("DNS {}", net.dns)); }
+    let dhcp = if net.iface.is_empty() {
+        "No DHCP lease".to_string()
+    } else if net.addr.is_empty() {
+        if net.dhcp_method == "manual" { "Static address missing".to_string() } else { format!("{method} · DHCP gave no lease") }
+    } else if extra.is_empty() {
+        method
+    } else {
+        format!("{method} · {}", extra.join(" · "))
+    };
+    let probe_known = net.probe_ok.is_some();
+    let (internet, short) = if net.iface.is_empty() || net.addr.is_empty() {
+        let last = if net.last_at.is_empty() {
+            String::new()
+        } else {
+            let what = match net.last_ok { Some(true) => "reachable", Some(false) => "not reachable", None => "not measured" };
+            format!(" Last measured: {what} at {}.", net.last_at)
+        };
+        (format!("No connection.{last}"), "No connection".to_string())
+    } else if !probe_known {
+        ("Not measured yet".to_string(), "Checking".to_string())
+    } else if net.probe_ok == Some(true) {
+        (format!("{} at {}", net.probe_detail, net.probe_at), "Online".to_string())
+    } else {
+        (format!("{} at {}. Last measured reachable: {}.", net.probe_detail, net.probe_at, if net.last_at.is_empty() { "never".into() } else { net.last_at.clone() }), "No internet".to_string())
+    };
+    let wg = if net.wg_text.is_empty() { "WireGuard not checked".to_string() } else { net.wg_text.clone() };
+    (iface, addr, dhcp, internet, short, wg)
 }
 
 pub fn network() -> NetState {
@@ -577,37 +1043,34 @@ pub fn bluetooth_connect(mac: &str, connect: bool) -> Result<String, String> {
 
 pub fn status() -> Status {
     let (clock, date) = clock_now();
-    let (battery_pct, battery_charging, battery_status) = battery();
+    let battery = battery();
     let net = network();
     let cpu_pct = cpu_percent();
     let (mem_pct, mem_text) = memory();
-    let battery_text = if battery_pct >= 0 {
-        format!("{battery_pct}% · {}", if battery_charging { "charging".to_string() } else { battery_status })
+    let (iface_text, addr_text, dhcp_text, internet_text, internet_short, wg_text) = network_facts(&net);
+    let last_probe_text = if net.last_at.is_empty() {
+        "No probe measured yet".to_string()
     } else {
-        battery_status
-    };
-    // "full" is the only healthy value; say so when the link works but the
-    // internet does not, which is the case a user cannot see otherwise.
-    let note = if net.connectivity.is_empty() || net.connectivity == "full" || net.connectivity == "unknown" {
-        String::new()
-    } else {
-        format!(" · {}", net.connectivity)
+        let what = match net.last_ok { Some(true) => "reachable", Some(false) => "not reachable", None => "not measured" };
+        format!("{what} at {}", net.last_at)
     };
     let net_text = if !net.ssid.is_empty() {
-        format!("Wi-Fi · {} · {}%{note}", net.ssid, net.signal)
-    } else if net.wired {
-        format!("Ethernet{}{note}", if net.ip.is_empty() { String::new() } else { format!(" · {}", net.ip) })
+        format!("Wi-Fi · {} · {}% · {}", net.ssid, net.signal, internet_short)
+    } else if net.wired || net.iface_kind == "ethernet" {
+        format!("Ethernet · {}", internet_short)
     } else if net.wifi_on {
-        "Wi-Fi on · no network".to_string()
+        format!("Wi-Fi on · {}", internet_short)
     } else {
-        "Offline".to_string()
+        format!("Offline · {}", net.iface_state)
     };
     Status {
         clock,
         date,
-        battery_pct,
-        battery_charging,
-        battery_text,
+        battery_pct: if battery.has_battery { battery.percent } else { -1 },
+        battery_charging: battery.charging,
+        battery_text: battery.text(),
+        has_battery: battery.has_battery,
+        ac_online: battery.ac_online,
         wifi_on: net.wifi_on,
         wifi_strength: if net.ssid.is_empty() { -1 } else { net.signal },
         bt_on: bluetooth_powered(),
@@ -617,6 +1080,17 @@ pub fn status() -> Status {
         uptime_text: uptime_text(),
         net_text,
         ip: net.ip,
+        iface_text,
+        iface_kind: net.iface_kind.clone(),
+        addr_text,
+        dhcp_text,
+        internet_text,
+        internet_short,
+        probe_ok: net.probe_ok,
+        probe_at: net.probe_at,
+        last_probe_text,
+        wg_text,
+        wg_up: net.wg_up,
     }
 }
 
@@ -669,6 +1143,58 @@ mod tests {
         assert_eq!(parse_cpu_line(stat), Some((55, 70)));
         let mem = "MemTotal: 8000000 kB\nMemFree: 100 kB\nMemAvailable: 2000000 kB\n";
         assert_eq!(parse_meminfo(mem), (8_000_000, 2_000_000));
+    }
+
+    #[test]
+    fn network_facts_keep_iface_address_and_internet_separate() {
+        let mut net = NetState::default();
+        net.iface = "wlan0".into();
+        net.iface_kind = "wifi".into();
+        net.iface_state = "connected".into();
+        net.addr = "192.168.1.42/24".into();
+        net.dhcp_method = "auto".into();
+        net.gateway = "192.168.1.1".into();
+        net.dns = "1.1.1.1".into();
+        net.probe_ok = Some(false);
+        net.probe_at = "12:40".into();
+        net.probe_detail = "No internet: probe got no response".into();
+        net.last_at = "12:40".into();
+        let (iface, addr, dhcp, internet, short, _) = network_facts(&net);
+        assert!(iface.contains("wlan0") && iface.contains("Wi-Fi"));
+        assert_eq!(addr, "192.168.1.42/24");
+        assert!(dhcp.contains("DHCP (automatic)") && dhcp.contains("gateway 192.168.1.1") && dhcp.contains("DNS 1.1.1.1"));
+        assert!(internet.contains("No internet") && internet.contains("12:40"));
+        assert_eq!(short, "No internet");
+        // DHCP failure must not hide the interface or an address that exists.
+        net.addr = String::new();
+        let (_, addr, dhcp, _, short, _) = network_facts(&net);
+        assert_eq!(addr, "No IPv4 address");
+        assert!(dhcp.contains("DHCP gave no lease"));
+        assert_eq!(short, "No connection");
+        // No adapter at all is its own state.
+        let empty = NetState::default();
+        let (iface, addr, dhcp, internet, short, _) = network_facts(&empty);
+        assert_eq!(iface, "No network interface");
+        assert_eq!(addr, "No address");
+        assert_eq!(dhcp, "No DHCP lease");
+        assert!(internet.starts_with("No connection"));
+        assert_eq!(short, "No connection");
+    }
+
+    #[test]
+    fn battery_text_never_invents_a_reading() {
+        assert_eq!(BatteryInfo::default().text(), "No battery");
+        let ac = BatteryInfo { has_battery: false, ac_online: Some(true), ..Default::default() };
+        assert_eq!(ac.text(), "AC power · No battery");
+        let bat = BatteryInfo { has_battery: true, percent: 73, charging: true, ..Default::default() };
+        assert!(bat.text().contains("73%") && bat.text().contains("charging"));
+    }
+
+    #[test]
+    fn cidr_pick_and_dhcp_probe_parsing() {
+        let out = "2: wlan0    inet 192.168.1.20/24 brd 192.168.1.255 scope global wlan0\n";
+        assert_eq!(pick_cidr(out), "192.168.1.20/24");
+        assert_eq!(pick_cidr(""), "");
     }
 
     #[test]

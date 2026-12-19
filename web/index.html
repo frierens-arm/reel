@@ -3,431 +3,241 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reel</title>
-<link rel="stylesheet" href="styles.css?v=6">
+<title>Reel · interactive UI preview</title>
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
-<body class="booting">
+<body data-glass="full" data-reduced-transparency="false" data-high-contrast="false" data-reduce-motion="false" class="booting">
+<div id="app" class="app" tabindex="-1">
 
-  <div class="app">
-    <!-- Quiet background: two soft lights, no colour wash. -->
-    <div class="wallpaper" aria-hidden="true">
-      <span class="light l1"></span>
-      <span class="light l2"></span>
-    </div>
-
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">R</div>
-        <span class="wordmark">Reel</span>
-      </div>
-      <nav class="nav" id="nav" aria-label="Views">
-        <button class="nav-btn is-active" data-view="0">Home</button>
-        <button class="nav-btn" data-view="1">Library</button>
-        <button class="nav-btn" data-view="2">Shares</button>
-        <button class="nav-btn" data-view="3">Store</button>
-        <button class="nav-btn" data-view="4">Settings</button>
-      </nav>
-      <div class="grow"></div>
-      <button class="status-chip" id="chip" aria-expanded="false" aria-controls="tray" title="Status">
-        <span class="chip-bt" id="chipBt">BT</span>
-        <span class="signal" id="chipSignal" data-strength="68" data-on="1"></span>
-        <span class="chip-ac">AC</span>
-        <span class="chip-div"></span>
-        <span class="chip-clock" id="chipClock">--:--</span>
-        <span class="chev">▾</span>
-      </button>
-    </header>
-
-    <div class="banner" id="banner" hidden>
-      <span class="banner-mark">!</span>
-      <span class="banner-text" id="bannerText"></span>
-    </div>
-
-    <main class="views">
-
-      <!-- HOME -->
-      <section class="view" id="view-0">
-        <div class="home-stack" id="homeStack"></div>
-      </section>
-
-      <!-- LIBRARY -->
-      <section class="view" id="view-1" hidden>
-        <div class="page-head">
-          <h1 class="page-title">Library</h1>
-          <span class="chip" id="libraryChip">0 titles</span>
-          <div class="grow"></div>
-          <button class="btn compact" id="refreshLibrary">Refresh</button>
-        </div>
-
-        <div class="glass torrent-card">
-          <div class="torrent-head">
-            <span class="eyebrow">Stream a torrent</span>
-            <span class="hint">Downloads into RAM only. Nothing is written to a disk.</span>
-            <div class="grow"></div>
-          </div>
-          <div class="torrent-row">
-            <input class="field" id="magnet" placeholder="Magnet link or .torrent URL" autocomplete="off">
-            <button class="btn primary" id="streamBtn">Stream</button>
-          </div>
-        </div>
-
-        <div class="empty-card" id="libraryEmpty" hidden>
-          <span class="empty-title">The library is empty</span>
-          <span class="empty-body">Mount a disk or add a share, then press Refresh. Files are read only.</span>
-        </div>
-
-        <div class="list scroll" id="libraryList"></div>
-      </section>
-
-      <!-- SHARES -->
-      <section class="view" id="view-2" hidden>
-        <div class="page-head">
-          <h1 class="page-title">Shares</h1>
-          <span class="chip">read-only</span>
-          <div class="grow"></div>
-          <span class="protocols">SMB · NFS · SFTP · FTP · WebDAV</span>
-        </div>
-
-        <div class="glass share-form">
-          <div class="share-form-head">
-            <span class="eyebrow">Add a share</span>
-            <span class="hint">Mounted read-only. Nothing is copied.</span>
-            <div class="grow"></div>
-          </div>
-          <div class="share-form-row">
-            <input class="field growv" id="shareName" placeholder="Name" autocomplete="off">
-            <input class="field growv12" id="shareProtocol" placeholder="Protocol: smb, nfs, sftp, ftp, webdav" autocomplete="off" value="smb">
-            <input class="field growv2" id="shareLocation" placeholder="Server or URL" autocomplete="off">
-          </div>
-          <div class="share-form-row">
-            <input class="field growv" id="shareUser" placeholder="User (optional)" autocomplete="off">
-            <input class="field growv" id="sharePassword" type="password" placeholder="Password (optional)" autocomplete="off">
-            <button class="btn" id="addShare">Add share</button>
-          </div>
-        </div>
-
-        <div class="empty-card" id="sharesEmpty" hidden>
-          <span class="empty-title">No shares yet</span>
-          <span class="empty-body">Add a folder from another computer. Reel mounts it read-only.</span>
-        </div>
-
-        <div class="list scroll" id="sharesList"></div>
-      </section>
-
-      <!-- STORE -->
-      <section class="view" id="view-3" hidden>
-        <div class="page-head">
-          <h1 class="page-title">Extensions</h1>
-          <span class="chip">sandboxed</span>
-          <div class="grow"></div>
-        </div>
-
-        <div class="glass store-note">
-          <div class="store-icon">◇</div>
-          <div class="store-copy">
-            <span class="store-title">Reel ships no content sources</span>
-            <span class="store-body">Each extension runs as a separate process and never receives your API keys.</span>
-          </div>
-        </div>
-
-        <div class="store-row">
-          <input class="field grow" id="storeIndex" placeholder="Community index URL (optional)" autocomplete="off">
-          <button class="btn" id="refreshStore">Refresh</button>
-        </div>
-
-        <div class="empty-card" id="extEmpty" hidden>
-          <span class="empty-title">No extensions installed</span>
-          <span class="empty-body">Turn on the curated list, or add a community index.</span>
-        </div>
-
-        <div class="list scroll" id="extList"></div>
-      </section>
-
-      <!-- SETTINGS -->
-      <section class="view" id="view-4" hidden>
-        <div class="settings-scroll">
-          <div class="page-head">
-            <h1 class="page-title">Settings</h1>
-            <div class="grow"></div>
-            <span class="hint">Stored on this stick only</span>
-            <button class="btn compact primary" id="saveTop">Save</button>
-          </div>
-
-          <div class="section-title">Metadata</div>
-          <div class="glass pad2">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">TMDB API key</span>
-                <span class="setting-hint">Films and TV. A free key from themoviedb.org.</span>
-              </div>
-              <div class="setting-control"><input class="field w320" id="tmdbKey" placeholder="TMDB v3 key (optional)" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Trakt client ID</span>
-                <span class="setting-hint">Only needed for Trakt sync.</span>
-              </div>
-              <div class="setting-control"><input class="field w280" placeholder="Trakt client id" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Trakt token</span></div>
-              <div class="setting-control"><input class="field w280" placeholder="Trakt access token" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">AniList user</span></div>
-              <div class="setting-control"><input class="field w220" placeholder="AniList user name" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">MyAnimeList user</span></div>
-              <div class="setting-control"><input class="field w220" placeholder="MAL user name" autocomplete="off"></div>
-            </div>
-          </div>
-
-          <div class="section-title">Player</div>
-          <div class="glass pad2">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Subtitle font</span>
-                <span class="setting-hint">A font installed in Reel, for example Sans.</span>
-              </div>
-              <div class="setting-control"><input class="field w200" value="Sans" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Subtitle size</span></div>
-              <div class="setting-control"><input class="field w100" value="44" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Subtitle color</span>
-                <span class="setting-hint">#RRGGBBAA, for example #FFFFFFFF.</span>
-              </div>
-              <div class="setting-control"><input class="field w180" value="#FFFFFFFF" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Outline</span></div>
-              <div class="setting-control"><input class="field w90" value="2" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Audio language</span>
-                <span class="setting-hint">mpv codes, for example jpn,eng.</span>
-              </div>
-              <div class="setting-control"><input class="field w180" placeholder="jpn,eng" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Subtitle language</span></div>
-              <div class="setting-control"><input class="field w180" placeholder="eng" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Sleep timer</span>
-                <span class="setting-hint">Minutes. 0 turns it off.</span>
-              </div>
-              <div class="setting-control"><input class="field w90" value="0" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Software decoding</span>
-                <span class="setting-hint">Compatibility mode, on every boot.</span>
-              </div>
-              <div class="setting-control"><button class="toggle" role="switch" aria-checked="false" id="hwdecToggle"><span></span></button></div>
-            </div>
-          </div>
-
-          <div class="section-title">Resume anywhere</div>
-          <div class="glass pad2">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Sync watch state</span>
-                <span class="setting-hint">Your own WebDAV folder or S3 bucket.</span>
-              </div>
-              <div class="setting-control"><button class="toggle" role="switch" aria-checked="false" id="syncToggle"><span></span></button></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy">
-                <span class="setting-label">Kind</span>
-                <span class="setting-hint">webdav or s3.</span>
-              </div>
-              <div class="setting-control"><input class="field w140" value="webdav" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Endpoint</span></div>
-              <div class="setting-control"><input class="field w420" placeholder="https://dav.example.net/reel" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">Bucket / prefix</span></div>
-              <div class="setting-control">
-                <div class="field-pair w420">
-                  <input class="field w180" placeholder="bucket" autocomplete="off">
-                  <input class="field grow" placeholder="reel/state.json" autocomplete="off">
-                </div>
-              </div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">WebDAV user</span></div>
-              <div class="setting-control"><input class="field w200" placeholder="user" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">WebDAV password</span></div>
-              <div class="setting-control"><input class="field w200" type="password" placeholder="password" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">S3 access key</span></div>
-              <div class="setting-control"><input class="field w240" placeholder="access key" autocomplete="off"></div>
-            </div>
-            <div class="hair"></div>
-            <div class="setting-row">
-              <div class="setting-copy"><span class="setting-label">S3 secret key</span></div>
-              <div class="setting-control"><input class="field w240" type="password" placeholder="secret key" autocomplete="off"></div>
-            </div>
-          </div>
-
-          <div class="glass actions">
-            <button class="btn primary" id="saveSettings">Save settings</button>
-            <button class="btn" id="syncNow">Sync now</button>
-            <button class="btn" id="bugReport">Save bug report</button>
-            <div class="grow"></div>
-            <button class="btn danger" id="quitReel">Quit Reel</button>
-          </div>
-        </div>
-      </section>
-
-    </main>
-
-    <footer class="shelf">
-      <span class="shelf-dot" id="shelfDot"></span>
-      <span class="shelf-status" id="shelfStatus">Ready. Files stay read-only. Watch state lives on the stick.</span>
-      <span class="shelf-gpu">GPU: not found · software decode</span>
-      <span class="shelf-div"></span>
-      <span class="shelf-version" id="shelfVersion">REEL 0.2.0</span>
-    </footer>
+  <div class="wallpaper" aria-hidden="true">
+    <span class="light l1"></span>
+    <span class="light l2"></span>
+    <span class="light l3"></span>
+    <span class="backdrop-sample" id="backdropSample">
+      <span class="sample-light"></span>
+      <span class="sample-dark"></span>
+      <span class="sample-label">Live backdrop sample · bright page beside dark video</span>
+    </span>
   </div>
 
-  <div class="scrim" id="scrim" hidden></div>
+  <header class="topbar glass-bar">
+    <button class="brand focusable" id="brandHome" aria-label="Reel home">
+      <span class="logo" aria-hidden="true">R</span>
+      <span class="wordmark">Reel</span>
+    </button>
+    <nav class="nav" id="nav" aria-label="Views"></nav>
+    <div class="grow"></div>
+    <button class="btn compact glass-chip focusable" id="openSearch" aria-label="Search FMHY, library and watch history">⌕ Search all</button>
+    <button class="btn compact glass-chip focusable" id="openSleep" aria-label="Sleep timer">◷ Sleep <span id="sleepChip" class="chip-note">Off</span></button>
+    <span class="preview-tag" title="Static UI demonstration. Real playback, Firefox/uBlock filtering and OS probes need the boot image.">preview only</span>
+  </header>
 
-  <!-- Status panel -->
-  <aside class="tray" id="tray" hidden aria-label="Status">
-    <div class="tray-head">
-      <div>
-        <div class="tray-clock" id="trayClock">--:--</div>
-        <div class="tray-date" id="trayDate">—</div>
-      </div>
-      <div class="grow"></div>
-      <button class="btn compact" id="trayDone">Done</button>
-    </div>
-    <div class="hair"></div>
-    <div class="tray-scroll">
-      <p class="tray-message" id="panelStatus" hidden></p>
+  <main class="views" id="views">
+    <section class="view" id="view-home" aria-label="Home"></section>
+    <section class="view" id="view-library" aria-label="Library"></section>
+    <section class="view" id="view-shares" aria-label="Shares"></section>
+    <section class="view" id="view-store" aria-label="FMHY and extension store"></section>
+    <section class="view" id="view-browser" aria-label="Browser mode"></section>
+    <section class="view" id="view-settings" aria-label="Settings"></section>
+  </main>
 
-      <div class="section-title">Network</div>
-      <div class="tray-group">
-        <div class="tray-row">
-          <span class="tray-key">Wi-Fi</span>
-          <span class="signal" id="traySignal" data-strength="68" data-on="1"></span>
-          <span class="tray-value grow" id="netLabel">wlan0 · up</span>
-          <button class="toggle on" role="switch" aria-checked="true" id="wifiToggle"><span></span></button>
-        </div>
-        <div class="soft-div"></div>
-        <div class="tray-row">
-          <span class="tray-key">Bluetooth</span>
-          <span class="tray-mid" id="btState">off</span>
-          <button class="toggle" role="switch" aria-checked="false" id="btToggle"><span></span></button>
-        </div>
-        <div class="soft-div"></div>
-        <div class="tray-row">
-          <span class="tray-key dim">Address</span>
-          <span class="mono grow" id="ipText">192.168.1.42/24</span>
-        </div>
-      </div>
+  <footer class="statusbar glass-bar" id="statusbar" aria-label="System status bar">
+    <button class="status-item focusable" id="statusOpen" aria-label="Open system status details" title="Network, battery, CPU, memory and clock">
+      <span class="status-net" id="barNetIcon" aria-hidden="true">◌</span>
+      <span id="barNet" class="status-text">Checking…</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-power" id="barPower" title="Power">AC</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-metric" id="barCpuWrap" title="CPU use">CPU <b id="barCpu">12%</b></span>
+      <span class="status-metric" id="barMemWrap" title="Memory use">RAM <b id="barMem">38%</b></span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-clock" id="barClock">--:--</span>
+      <span class="status-chev" aria-hidden="true">▴</span>
+    </button>
+    <span class="status-dot" id="barShelfDot" aria-hidden="true"></span>
+    <span class="status-message" id="barStatus">Ready. Files stay read-only. Watch state lives on the stick.</span>
+    <span class="grow"></span>
+    <span class="status-gl" id="glassCost" title="Glass renderer">glass: full · blur 14px</span>
+    <span class="status-ver" id="barVersion">REEL 0.3.0</span>
+  </footer>
 
-      <div class="section-title">Wi-Fi networks</div>
-      <div class="tray-group">
-        <div class="well">
-          <div class="well-empty" id="wifiEmpty">No networks yet. Press Scan.</div>
-          <div class="wifi-list" id="wifiList"></div>
-        </div>
-        <div class="tray-row">
-          <input class="field grow small" id="wifiPassword" type="password" placeholder="Pick a network first" autocomplete="off">
-          <button class="btn compact primary" id="wifiConnect">Connect</button>
-        </div>
-        <div class="tray-row">
-          <button class="btn compact" id="wifiScan">Scan</button>
-          <button class="btn compact" id="wifiDisconnect">Disconnect</button>
-          <button class="btn compact" id="wifiForget">Forget</button>
-        </div>
-      </div>
-
-      <div class="section-title">Bluetooth devices</div>
-      <div class="tray-group">
-        <div class="well-empty bt-empty" id="btEmpty">Turn Bluetooth on to scan.</div>
-        <div class="bt-list" id="btList"></div>
-        <button class="btn compact self-start" id="btScan">Scan for devices</button>
-      </div>
-
-      <div class="section-title">Resources</div>
-      <div class="tray-group">
-        <div class="tray-row">
-          <span class="res-key">CPU</span>
-          <span class="meter grow"><span class="meter-fill" id="cpuMeter" style="width:14%"></span></span>
-          <span class="res-num" id="cpuText">14%</span>
-        </div>
-        <div class="tray-row">
-          <span class="res-key">Memory</span>
-          <span class="meter grow"><span class="meter-fill" id="memMeter" style="width:38%"></span></span>
-          <span class="res-num" id="memText">38%</span>
-        </div>
-        <div class="soft-div"></div>
-        <div class="tray-row">
-          <span class="res-key dim">RAM</span>
-          <span class="res-value grow" id="ramText">1.5 / 3.9 GB</span>
-          <span class="res-value dim">up 4m</span>
-        </div>
-        <div class="tray-row">
-          <span class="res-key dim">Battery</span>
-          <span class="res-value grow">not detected · mains power</span>
-        </div>
-      </div>
-
-      <div class="hair"></div>
-      <div class="tray-row">
-        <button class="btn compact" id="trayReport">Save bug report</button>
-        <div class="grow"></div>
-        <button class="btn compact danger" id="trayPower">Power off</button>
-      </div>
-    </div>
-  </aside>
-
-  <!-- Start screen: the mark, a thin bar, one line of status. -->
-  <div class="boot stage-0" id="boot" role="presentation">
-    <div class="boot-inner">
-      <div class="boot-mark">Reel</div>
-      <div class="boot-line" id="bootLine">Starting the player</div>
-      <div class="boot-track"><span id="bootBar"></span></div>
-      <div class="boot-meta">
-        <span id="bootPct">0%</span>
-        <span>v0.2.0 · x86_64</span>
-      </div>
-    </div>
-    <span class="boot-skip">Click to skip</span>
+  <div class="remote-bar glass" id="remoteBar" role="group" aria-label="Remote control">
+    <button class="remote-btn focusable" data-remote="back" aria-label="Back">◀ Back</button>
+    <button class="remote-btn focusable" data-remote="up" aria-label="Move up">▲</button>
+    <button class="remote-btn focusable" data-remote="down" aria-label="Move down">▼</button>
+    <button class="remote-btn focusable primary-remote" data-remote="select" aria-label="Select">OK Select</button>
+    <button class="remote-btn focusable" data-remote="backspace" aria-label="Backspace: erase one character">⌫ Backspace</button>
+    <button class="remote-btn focusable" data-remote="close" aria-label="Close the current menu">Close</button>
+    <button class="remote-btn focusable" data-remote="pause" aria-label="Pause or resume the interface">Pause</button>
   </div>
+</div>
 
-  <script src="app.js?v=6"></script>
+<div id="pointer" class="reel-pointer" data-pointer-preview="false" aria-hidden="true">
+  <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true">
+    <path class="ptr-shadow" d="M3.2 2.4 L3.2 19.1 L7.7 15.2 L10.7 21.3 L13.4 20.0 L10.4 14.1 L16.4 14.1 Z"/>
+    <path class="ptr-body" d="M3.2 2.4 L3.2 19.1 L7.7 15.2 L10.7 21.3 L13.4 20.0 L10.4 14.1 L16.4 14.1 Z"/>
+    <path class="ptr-hi" d="M4.8 5.2 L4.8 14.9 L7.6 12.5 Z"/>
+  </svg>
+</div>
+
+<div id="boot" class="boot" role="dialog" aria-label="Reel boot screen">
+  <div class="boot-inner">
+    <div class="boot-kicker">LIVE CINEMA SYSTEM</div>
+    <div class="boot-mark">REEL</div>
+    <div class="boot-sub">portable media OS · x86_64 / arm64 · read-only media</div>
+    <div class="boot-track" aria-hidden="true"><span id="bootBar"></span></div>
+    <div class="boot-row">
+      <span id="bootLine">Starting the display</span>
+      <span id="bootPct">0%</span>
+    </div>
+    <div class="boot-facts">
+      <span>[ ok ] kernel 6.18</span>
+      <span>[ ok ] state on the stick</span>
+      <span>[ ok ] media read-only</span>
+      <span id="bootBrowserFact">[ ok ] Firefox + uBlock Origin 1.77.4 pinned</span>
+    </div>
+    <div class="boot-skip">Click, press Space or Enter to skip · the pointer is already visible</div>
+  </div>
+</div>
+
+<div id="scrim" class="scrim" hidden></div>
+
+<!-- System status / network panel -->
+<aside id="statusPanel" class="side-panel glass-heavy" aria-label="System status details" hidden>
+  <div class="panel-head">
+    <div>
+      <div class="panel-title">System status</div>
+      <div class="panel-sub" id="panelDate">—</div>
+    </div>
+    <div class="grow"></div>
+    <button class="btn compact focusable" id="statusDone">Close</button>
+  </div>
+  <div class="panel-scroll" id="statusBody"></div>
+</aside>
+
+<!-- Global search -->
+<aside id="searchPanel" class="side-panel glass-heavy search-panel" aria-label="Search" hidden>
+  <div class="panel-head">
+    <div class="panel-title">Search everything</div>
+    <div class="grow"></div>
+    <button class="btn compact focusable" id="searchClose">Close</button>
+  </div>
+  <div class="search-box">
+    <input id="searchInput" class="field focusable" placeholder="Search FMHY catalogue, library files and watch history"
+           aria-label="Search FMHY catalogue, library and watch history" autocomplete="off">
+    <span class="chip">combined</span>
+  </div>
+  <div class="search-legend">
+    <span class="badge cat">FMHY catalogue · browser only, not playable</span>
+    <span class="badge play">Playable in Reel · library file</span>
+    <span class="badge watch">Resume · watch history</span>
+  </div>
+  <div class="panel-scroll" id="searchResults"></div>
+</aside>
+
+<!-- Sleep timer -->
+<div id="sleepModal" class="modal-wrap" hidden>
+  <div class="modal glass-heavy" role="dialog" aria-label="Sleep timer">
+    <div class="modal-head">
+      <div class="panel-title">Sleep timer</div>
+      <div class="grow"></div>
+      <button class="btn compact focusable" id="sleepClose">Close</button>
+    </div>
+    <p class="muted" id="sleepWhere">Whole viewing session: stops the film and saves its position, or pauses the browser and keeps its page.</p>
+    <div class="timer-options" id="sleepOptions"></div>
+    <div class="timer-state" id="sleepState">Sleep timer is off.</div>
+    <div class="row gap">
+      <button class="btn focusable" id="sleepTest" hidden>Simulate timer end now</button>
+      <div class="grow"></div>
+      <button class="btn focusable" id="sleepClear">Clear timer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Play handoff confirmation -->
+<div id="handoffModal" class="modal-wrap" hidden>
+  <div class="modal glass-heavy" role="dialog" aria-label="Confirm play handoff">
+    <div class="modal-head">
+      <div class="panel-title">Play in Reel · RAM-only torrent player</div>
+      <div class="grow"></div>
+      <button class="btn compact focusable" id="handoffClose">Close</button>
+    </div>
+    <p class="muted">Opening a catalogue listing never joins a swarm or starts a download. Confirm that you choose this torrent for the title below.</p>
+    <label class="setting-copy" for="handoffTitle">This torrent is for</label>
+    <input id="handoffTitle" class="field focusable" value="">
+    <div class="row gap wrap" id="handoffMatches"></div>
+    <div class="row gap">
+      <span class="muted small" id="handoffSource"></span>
+      <div class="grow"></div>
+      <button class="btn focusable" id="handoffCancel">Cancel</button>
+      <button class="btn primary focusable" id="handoffConfirm">Choose torrent and stream in RAM</button>
+    </div>
+  </div>
+</div>
+
+<!-- Simulated player -->
+<div id="player" class="player-overlay" hidden>
+  <div class="player-picture" id="playerPicture">
+    <div class="player-scan" aria-hidden="true"></div>
+    <div class="player-paused-badge">Paused</div>
+    <div class="player-top glass">
+      <button class="btn compact focusable" id="playerBack" aria-label="Stop film and return to Reel">◀ Stop film</button>
+      <div class="grow"></div>
+      <span class="badge" id="playerMode">hardware decode</span>
+      <button class="btn compact primary focusable" id="playerSleep" aria-label="Sleep timer on playback screen">◷ Sleep timer: <span id="playerSleepLabel">Off</span></button>
+    </div>
+    <div class="player-center">
+      <div class="player-poster">▶</div>
+      <div class="player-title" id="playerTitle">Film</div>
+      <div class="player-detail" id="playerDetail">Saves position on the stick</div>
+    </div>
+    <div class="player-bottom glass">
+      <span id="playerPos">00:00</span>
+      <span class="meter grow"><span class="meter-fill" id="playerMeter" style="width:0%"></span></span>
+      <span id="playerDur">00:00</span>
+      <button class="btn compact focusable" id="playerPause">Pause</button>
+      <span class="muted small" id="playerHint">q / Esc stops and saves position · l cycles sleep timer</span>
+    </div>
+  </div>
+</div>
+
+<!-- On-screen keyboard -->
+<div id="osk" class="osk glass-heavy" role="dialog" aria-label="On-screen keyboard" hidden>
+  <div class="osk-head">
+    <span class="osk-target" id="oskTarget">No field selected</span>
+    <div class="grow"></div>
+    <span class="muted small">inserts at caret · passwords stay hidden</span>
+    <button class="btn compact focusable" id="oskHide">Hide keyboard</button>
+  </div>
+  <div class="osk-keys" id="oskKeys"></div>
+</div>
+
+<!-- Paused overlay -->
+<div id="pauseOverlay" class="pause-overlay" hidden>
+  <div class="pause-card glass-heavy" role="dialog" aria-label="Reel paused">
+    <div class="pause-icon" aria-hidden="true">Ⅱ</div>
+    <div class="panel-title">Paused</div>
+    <p class="muted" id="pauseReason">The interface is stopped. Pointer and text entry recover when you resume.</p>
+    <button class="btn primary focusable" id="pauseResume">Resume</button>
+  </div>
+</div>
+
+<!-- Stop unresponsive page -->
+<div id="busyPage" class="modal-wrap" hidden>
+  <div class="modal glass-heavy" role="dialog" aria-label="Page not responding">
+    <div class="panel-title">This page is not responding</div>
+    <p class="muted">Reel and your other tabs are still safe. Stop only this page, or leave it and keep working in other tabs.</p>
+    <div class="row gap">
+      <button class="btn focusable" id="busyWait">Leave it running</button>
+      <div class="grow"></div>
+      <button class="btn danger focusable" id="busyStop">Stop this page</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
+<div id="srLive" class="sr-only" aria-live="polite"></div>
+
+<script src="app.js?v=7"></script>
 </body>
 </html>

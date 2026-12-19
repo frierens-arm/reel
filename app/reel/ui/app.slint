@@ -52,6 +52,18 @@ export struct BtRow {
     paired: bool,
 }
 
+// One combined search result: FMHY catalogue, library file or watch state.
+export struct SearchRow {
+    id: string,
+    title: string,
+    detail: string,
+    category: string,
+    url: string,
+    kind: string,
+    action: string,
+    playable: bool,
+}
+
 // One palette for the whole window. The amber is the Reel mark; everything
 // else is cool and quiet so the films stay the loud part of the screen.
 export global Skin {
@@ -69,6 +81,50 @@ export global Skin {
     out property <brush> glass: @linear-gradient(180deg, #ffffff17 0%, #ffffff09 100%);
 }
 
+// One coloured pointer for the whole session. Every TouchArea uses this
+// image, so hovering never switches to a plain system arrow. The XCursor
+// theme installed in the image matches it for text fields and the first
+// frame before Slint receives a hover event.
+export global PointerStyle {
+    in-out property <int> size: 24;
+    in-out property <bool> high-contrast: false;
+    out property <image> n24: @image-url("cursors/pointer-24.png");
+    out property <image> n32: @image-url("cursors/pointer-32.png");
+    out property <image> n40: @image-url("cursors/pointer-40.png");
+    out property <image> n48: @image-url("cursors/pointer-48.png");
+    out property <image> h24: @image-url("cursors/pointer-hc-24.png");
+    out property <image> h32: @image-url("cursors/pointer-hc-32.png");
+    out property <image> h40: @image-url("cursors/pointer-hc-40.png");
+    out property <image> h48: @image-url("cursors/pointer-hc-48.png");
+    out property <MouseCursor> cursor: high-contrast
+        ? (size >= 48 ? custom(h48, 2, 2) : size >= 40 ? custom(h40, 2, 2) : size >= 32 ? custom(h32, 1, 1) : custom(h24, 1, 1))
+        : (size >= 48 ? custom(n48, 2, 2) : size >= 40 ? custom(n40, 2, 2) : size >= 32 ? custom(n32, 1, 1) : custom(n24, 1, 1));
+}
+
+// On-screen keyboard state. Field sets open=true when it gets focus, so
+// tapping or tabbing into any editable field opens the keyboard without
+// hiding it. Hide closes it; a physical keyboard keeps working.
+export global Osk {
+    in-out property <bool> open: false;
+    in-out property <string> target: "";
+    in-out property <bool> shift: false;
+}
+
+// Accessibility and glass preferences. Rust updates these from the saved
+// settings on the stick; components read them so every view follows.
+export global A11y {
+    in-out property <bool> reduce-motion: false;
+    in-out property <bool> reduce-transparency: false;
+    in-out property <bool> high-contrast: false;
+    in-out property <string> glass-quality: "full";
+    out property <bool> glass-full: glass-quality == "full" && !reduce-transparency;
+    out property <bool> glass-on: glass-quality != "off" && !reduce-transparency;
+    out property <color> surface: reduce-transparency || glass-quality == "off" ? #0c1322fa : #ffffff12;
+    out property <color> edge: high-contrast ? #ffffffd9 : #ffffff24;
+    out property <color> focus: high-contrast ? #ffe14a : #f5a524;
+    out property <duration> quick: reduce-motion ? 0ms : 140ms;
+}
+
 component HairLine inherits Rectangle {
     height: 1px;
     background: #ffffff12;
@@ -77,15 +133,19 @@ component HairLine inherits Rectangle {
 // A translucent panel. Shadow is off by default for list rows, which are many.
 component GlassCard inherits Rectangle {
     in property <length> radius: 18px;
-    in property <brush> fill: Skin.glass;
-    in property <color> edge: Skin.edge;
+    in property <brush> fill: A11y.surface;
+    in property <color> edge: A11y.edge;
     in property <bool> shadow: false;
     in property <bool> hovered: false;
 
     background: fill;
     border-radius: radius;
-    border-width: 1px;
+    border-width: A11y.high-contrast ? 2px : 1px;
     border-color: hovered ? Skin.edge-hi : edge;
+    // Real backdrop sampling in renderers that support it (Slint Skia/GPU).
+    // The software renderer draws the same material without the blur pass, so
+    // the effect stays cheap on the VM and in Compatibility mode.
+    backdrop-blur: shadow ? (A11y.glass-full ? 18px : A11y.glass-on ? 8px : 0px) : 0px;
     drop-shadow-blur: shadow ? 26px : 0px;
     drop-shadow-offset-y: shadow ? 10px : 0px;
     drop-shadow-color: #00000080;
@@ -101,6 +161,15 @@ component GlassCard inherits Rectangle {
         background: @linear-gradient(180deg, #ffffff1c 0%, #ffffff00 100%);
         clip: true;
     }
+    // Restrained colour fringing on large floating glass only.
+    if A11y.glass-full && shadow: Rectangle {
+        x: 3px; y: 0px; width: parent.width - 6px; height: 1px;
+        background: @linear-gradient(90deg, #55d6ff00 0%, #55d6ff66 22%, #ffd27a66 78%, #ffd27a00 100%);
+    }
+    if A11y.glass-full && shadow: Rectangle {
+        x: 3px; y: parent.height - 1px; width: parent.width - 6px; height: 1px;
+        background: @linear-gradient(90deg, #ff7ab800 0%, #ff7ab84d 25%, #55d6ff4d 75%, #55d6ff00 100%);
+    }
 
     @children
 }
@@ -111,20 +180,22 @@ component GlassButton inherits Rectangle {
     in property <bool> danger: false;
     in property <bool> compact: false;
     callback clicked();
+    accessible-label: root.label;
+    accessible-role: button;
 
-    height: compact ? 32px : 40px;
-    min-width: compact ? 78px : 104px;
+    height: compact ? 36px : 44px;
+    min-width: compact ? 84px : 110px;
     horizontal-stretch: 0;
     border-radius: compact ? 16px : 12px;
     background: primary
         ? (touch.has-hover ? #ffb733 : Skin.amber)
         : danger
             ? (touch.has-hover ? #ff7b7b26 : #ff7b7b14)
-            : (touch.has-hover ? #ffffff20 : #ffffff10);
-    border-width: 1px;
-    border-color: primary ? #ffd27a : (danger ? #ff7b7b4d : (touch.has-hover ? #ffffff33 : #ffffff1f));
-    animate background { duration: 120ms; }
-    animate border-color { duration: 120ms; }
+            : (touch.has-hover ? #ffffff20 : (A11y.reduce-transparency ? #1c2940 : #ffffff10));
+    border-width: A11y.high-contrast ? 2px : 1px;
+    border-color: primary ? #ffd27a : (danger ? #ff7b7b6b : (touch.has-hover ? #ffffff55 : (A11y.high-contrast ? #ffffffa6 : #ffffff1f)));
+    animate background { duration: A11y.quick; }
+    animate border-color { duration: A11y.quick; }
 
     // The top edge of a glass control catches the room light.
     Rectangle {
@@ -153,7 +224,7 @@ component GlassButton inherits Rectangle {
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.clicked(); }
     }
 }
@@ -162,15 +233,17 @@ component NavButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     callback clicked();
+    accessible-label: root.label;
+    accessible-role: button;
 
     height: 34px;
-    width: 82px;
+    width: 78px;
     horizontal-stretch: 0;
     border-radius: 10px;
-    background: active ? #ffffff1f : (touch.has-hover ? #ffffff0d : transparent);
+    background: active ? (A11y.high-contrast ? #f5a524 : #ffffff1f) : (touch.has-hover ? #ffffff0d : transparent);
     border-width: active ? 1px : 0px;
     border-color: #ffffff2b;
-    animate background { duration: 140ms; }
+    animate background { duration: A11y.quick; }
 
     HorizontalLayout {
         padding-left: 12px;
@@ -178,16 +251,16 @@ component NavButton inherits Rectangle {
         alignment: center;
         Text {
             text: root.label;
-            color: root.active ? #ffffff : Skin.ink-2;
+            color: root.active ? (A11y.high-contrast ? #141006 : #ffffff) : Skin.ink-2;
             font-size: 13px;
-            font-weight: root.active ? 700 : 500;
+            font-weight: root.active ? 800 : 500;
             horizontal-stretch: 0;
             vertical-alignment: center;
         }
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.clicked(); }
     }
 }
@@ -196,12 +269,16 @@ component Field inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> secret: false;
-    height: 38px;
+    in property <string> field-id: "";
+    in property <bool> auto-keyboard: true;
+    callback field-focused(string);
+    property <bool> was-focused: false;
+    height: 40px;
     border-radius: 11px;
-    background: #05070c59;
-    border-width: 1px;
-    border-color: input.has-focus ? #f5a524aa : #ffffff1c;
-    animate border-color { duration: 140ms; }
+    background: A11y.reduce-transparency ? #05070cfa : #05070c80;
+    border-width: input.has-focus || A11y.high-contrast ? 2px : 1px;
+    border-color: input.has-focus ? A11y.focus : (A11y.high-contrast ? #ffffffb3 : #ffffff38);
+    animate border-color { duration: A11y.quick; }
 
     input := TextInput {
         x: 12px;
@@ -211,7 +288,27 @@ component Field inherits Rectangle {
         color: Skin.ink;
         font-size: 13px;
         vertical-alignment: center;
+        text-cursor-width: 2px;
+        selection-background-color: #f5a524cc;
+        selection-foreground-color: #10131a;
         input-type: root.secret ? InputType.password : InputType.text;
+        accessible-label: root.placeholder;
+    }
+    // Focus changes are polled because TextInput does not emit a focus
+    // callback. This is how tapping or tabbing into a field opens the OSK.
+    Timer {
+        interval: 130ms;
+        running: root.auto-keyboard;
+        triggered => {
+            if input.has-focus && !root.was-focused {
+                root.was-focused = true;
+                Osk.open = true;
+                Osk.target = root.field-id;
+                root.field-focused(root.field-id);
+            } else if !input.has-focus {
+                root.was-focused = false;
+            }
+        }
     }
     if root.text == "": Text {
         x: 12px;
@@ -246,7 +343,9 @@ component Toggle inherits Rectangle {
         animate x { duration: 160ms; easing: ease-out; }
     }
     TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
+        accessible-label: root.checked ? "On" : "Off";
+        accessible-role: switch;
         clicked => {
             root.checked = !root.checked;
             root.toggled();
@@ -418,7 +517,7 @@ component PlayCircle inherits Rectangle {
         vertical-alignment: center;
     }
     TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.clicked(); }
     }
 }
@@ -449,7 +548,7 @@ component ContinueRow inherits GlassCard {
     mouse := TouchArea {
         width: parent.width;
         height: parent.height;
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.play(root.item.id); }
     }
     HorizontalLayout {
@@ -488,7 +587,7 @@ component RecentTile inherits GlassCard {
     mouse := TouchArea {
         width: parent.width;
         height: parent.height;
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.play(root.item.id); }
     }
     HorizontalLayout {
@@ -521,7 +620,7 @@ component LibraryRow inherits GlassCard {
     mouse := TouchArea {
         width: parent.width;
         height: parent.height;
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { root.play(root.item.id); }
     }
     HorizontalLayout {
@@ -974,7 +1073,7 @@ component BootScreen inherits Rectangle {
                 y: 0;
                 width: 156px;
                 height: 37px;
-                text: "CLICK TO SKIP";
+                text: "CLICK OR PRESS ANY KEY";
                 color: #435449;
                 font-family: "DejaVu Sans Mono";
                 font-size: 9px;
@@ -1127,7 +1226,36 @@ component BootScreen inherits Rectangle {
     TouchArea {
         width: parent.width;
         height: parent.height;
+        mouse-cursor: PointerStyle.cursor;
         clicked => { skip(); }
+    }
+}
+
+// One key on the on-screen keyboard. TouchArea does not take keyboard focus,
+// so the selected text field keeps its caret while keys are pressed.
+component OskKey inherits Rectangle {
+    in property <string> label;
+    in property <bool> wide: false;
+    in property <bool> primary: false;
+    callback pressed();
+    height: 34px;
+    width: wide ? 150px : 42px;
+    horizontal-stretch: wide ? 1 : 0;
+    border-radius: 9px;
+    background: primary ? Skin.amber : (tch.has-hover ? #ffffff33 : #ffffff1a);
+    border-width: 1px;
+    border-color: primary ? #ffd27a : #ffffff33;
+    Text {
+        text: root.label;
+        color: root.primary ? #1c1305 : Skin.ink;
+        font-size: 12px; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    tch := TouchArea {
+        mouse-cursor: PointerStyle.cursor;
+        accessible-label: root.label;
+        accessible-role: button;
+        clicked => { root.pressed(); }
     }
 }
 
@@ -1180,6 +1308,58 @@ export component MainWindow inherits Window {
     in-out property <string> sync_secret_key;
     in-out property <string> store_index;
     in-out property <string> magnet;
+
+    // Pointer, accessibility and glass (saved on the stick).
+    in-out property <int> pointer_size: 24;
+    in-out property <bool> pointer_high_contrast: false;
+    in-out property <bool> reduce_motion: false;
+    in-out property <bool> reduce_transparency: false;
+    in-out property <bool> high_contrast: false;
+    in-out property <string> glass_quality: "full";
+    in-out property <string> wg_profile;
+    in-out property <string> wg_text;
+    in-out property <bool> wg_up: false;
+
+    // Session, sleep timer and separate network facts.
+    in-out property <string> sleep_status: "Sleep timer off";
+    in-out property <bool> sleep_armed: false;
+    in-out property <bool> has_battery: false;
+    in-out property <string> iface_kind;
+    in-out property <string> iface_text;
+    in-out property <string> addr_text;
+    in-out property <string> dhcp_text;
+    in-out property <string> internet_text;
+    in-out property <string> internet_short;
+    in-out property <int> probe_state: 0;
+    in-out property <string> last_probe_text;
+
+    // FMHY catalogue in the store.
+    in-out property <string> fmhy_revision;
+    in-out property <string> fmhy_language;
+    in-out property <string> fmhy_count;
+    in-out property <string> fmhy_loaded_from;
+    in-out property <string> fmhy_notice;
+    in-out property <string> fmhy_status;
+    in-out property <string> fmhy_query;
+    in-out property <[SearchRow]> fmhy_results;
+    in-out property <string> fmhy_handoff;
+
+    // Browser mode: Firefox plus the full uBlock Origin extension.
+    in-out property <string> browser_status;
+    in-out property <string> browser_version;
+    in-out property <string> browser_ubo_version;
+    in-out property <string> browser_ubo_path;
+    in-out property <bool> browser_ubo_ok: false;
+    in-out property <bool> browser_running: false;
+    in-out property <bool> browser_paused: false;
+    in-out property <string> browser_lists;
+    in-out property <string> browser_policy_path;
+    in-out property <bool> browser_policy_ok: false;
+    in-out property <string> browser_update_text;
+    in-out property <string> browser_url;
+    in-out property <string> browser_home;
+    in-out property <string> osk_target;
+    in-out property <bool> remote_open: false;
 
     // Status menu: clock, battery, network, Bluetooth and resources.
     in-out property <bool> tray_open: false;
@@ -1236,6 +1416,18 @@ export component MainWindow inherits Window {
     callback bt_scan();
     callback bt_pair(string);
     callback bt_action(string, bool);
+    callback open_browser(string);
+    callback return_to_browser();
+    callback browser_pause_toggle();
+    callback fmhy_search(string);
+    callback fmhy_refresh();
+    callback fmhy_action(string, string, string, string);
+    callback fmhy_use_handoff(string, string);
+    callback sleep_apply(string);
+    callback sleep_clear();
+    callback wireguard_action(bool);
+    callback osk_key(string);
+    callback osk_hide();
 
     // The wallpaper is part of the app, not the compositor: Reel runs with no
     // window manager, so it paints its own light behind the glass.
@@ -1307,6 +1499,7 @@ export component MainWindow inherits Window {
             background: Skin.glass;
             border-width: 1px;
             border-color: #ffffff26;
+            backdrop-blur: A11y.glass-full ? 16px : A11y.glass-on ? 8px : 0px;
             drop-shadow-blur: 24px;
             drop-shadow-offset-y: 10px;
             drop-shadow-color: #00000080;
@@ -1372,6 +1565,7 @@ export component MainWindow inherits Window {
                         NavButton { label: "Library"; active: root.view == 1; clicked => { root.nav(1); } }
                         NavButton { label: "Shares"; active: root.view == 2; clicked => { root.nav(2); } }
                         NavButton { label: "Store"; active: root.view == 3; clicked => { root.nav(3); } }
+                        NavButton { label: "Browser"; active: root.view == 5; clicked => { root.nav(5); } }
                         NavButton { label: "Settings"; active: root.view == 4; clicked => { root.nav(4); } }
                     }
                 }
@@ -1438,7 +1632,7 @@ export component MainWindow inherits Window {
                         }
                     }
                         chip := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: PointerStyle.cursor;
                         clicked => {
                             root.tray_open = !root.tray_open;
                             root.tray_toggled(root.tray_open);
@@ -1847,90 +2041,149 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // STORE
-            if root.view == 3: VerticalLayout {
+            // STORE: FMHY catalogue + extensions. Offline search, explicit
+            // refresh, and a clear split between catalogue links and files
+            // Reel can actually play.
+            if root.view == 3: ScrollView {
                 vertical-stretch: 1;
-                padding-top: 4px;
-                padding-bottom: 12px;
-                padding-left: 2px;
-                padding-right: 2px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    horizontal-stretch: 1;
-                    cross-axis-alignment: center;
+                VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 16px;
+                    padding-left: 2px;
+                    padding-right: 2px;
                     spacing: 10px;
-                    PageTitle { text: "Extensions"; vertical-alignment: center; }
-                    Chip { label: "sandboxed"; }
-                    Rectangle { horizontal-stretch: 1; }
-                }
 
-                GlassCard {
-                    height: 78px;
-                    radius: 18px;
                     HorizontalLayout {
-                        padding-left: 18px;
-                        padding-right: 18px;
-                        spacing: 16px;
+                        horizontal-stretch: 1;
                         cross-axis-alignment: center;
-                        Rectangle {
-                            width: 34px;
-                            height: 34px;
-                            border-radius: 11px;
-                            background: #f5a5241f;
-                            border-width: 1px;
-                            border-color: #f5a52440;
-                            Text {
-                                text: "◇";
-                                color: Skin.amber-hi;
-                                font-size: 17px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
+                        spacing: 10px;
+                        PageTitle { text: "Store"; vertical-alignment: center; }
+                        Chip { label: "FMHY catalogue · offline" ; tone: Skin.amber-hi; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "Curated · not a safety proof"; color: Skin.ink-4; font-size: 10.5px; vertical-alignment: center; }
+                    }
+
+                    GlassCard {
+                        radius: 18px;
+                        shadow: true;
+                        height: 236px + root.fmhy_results.length * 66px;
                         VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 3px;
-                            Text {
-                                text: "Reel ships no content sources";
-                                color: Skin.ink;
-                                font-size: 13.5px;
-                                font-weight: 600;
+                            padding: 16px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                Text { text: "FMHY CATALOGUE"; color: Skin.amber-hi; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; vertical-alignment: center; }
+                                Chip { label: "rev " + root.fmhy_revision; }
+                                Chip { label: "lang " + root.fmhy_language; }
+                                Chip { label: root.fmhy_count + " entries"; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: root.fmhy_loaded_from; color: Skin.ink-4; font-size: 10px; vertical-alignment: center; }
                             }
                             Text {
-                                text: "Each extension runs as a separate process and never receives your API keys.";
-                                color: Skin.ink-3;
+                                text: root.fmhy_notice;
+                                color: Skin.ink-2;
                                 font-size: 11px;
                                 wrap: word-wrap;
                             }
+                            Text {
+                                text: "FMHY is a curated catalogue, not proof that a site is safe. Catalogue links open in Firefox with full uBlock Origin. Reel only plays a library file, a watch-state resume, or a magnet you explicitly confirm.";
+                                color: Skin.ink-3;
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                Field {
+                                    field-id: "fmhy-search";
+                                    text <=> root.fmhy_query;
+                                    placeholder: "Search FMHY, library and watch history";
+                                    horizontal-stretch: 1;
+                                }
+                                GlassButton { label: "Search"; primary: true; compact: true; clicked => { root.fmhy_search(root.fmhy_query); } }
+                                GlassButton { label: "Refresh catalogue"; compact: true; clicked => { root.fmhy_refresh(); } }
+                            }
+                            if root.fmhy_status != "": Text {
+                                text: root.fmhy_status;
+                                color: Skin.amber-hi;
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                            if root.fmhy_handoff != "": Text {
+                                text: root.fmhy_handoff;
+                                color: Skin.ink-2;
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                            if root.fmhy_results.length == 0: Text {
+                                text: "Search finds catalogue sites alongside playable library files and saved watch positions. Favourites, history and custom links survive a failed refresh.";
+                                color: Skin.ink-4;
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                            for row in root.fmhy_results: Rectangle {
+                                height: 58px;
+                                border-radius: 12px;
+                                background: A11y.reduce-transparency ? #111b2c : #0a0f1a66;
+                                border-width: 1px;
+                                border-color: row.playable ? #3ddc9755 : #ffffff14;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    cross-axis-alignment: center;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: row.title; color: Skin.ink; font-size: 12.5px; font-weight: 600; overflow: elide; }
+                                        Text { text: row.detail; color: Skin.ink-3; font-size: 10px; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 1px;
+                                        Text { text: row.kind; color: row.playable ? Skin.green : Skin.ink-4; font-size: 9px; font-weight: 700; horizontal-alignment: right; }
+                                        Text { text: row.category; color: Skin.ink-4; font-size: 9px; horizontal-alignment: right; overflow: elide; }
+                                    }
+                                    if row.playable: GlassButton { label: "Play"; primary: true; compact: true; clicked => { root.fmhy_action(row.id, row.action, row.url, row.title); } }
+                                    if !row.playable && row.action == "confirm": GlassButton { label: "Use magnet…"; compact: true; clicked => { root.fmhy_use_handoff(row.url, row.title); } }
+                                    if !row.playable && row.action != "confirm": GlassButton { label: "Open page"; compact: true; clicked => { root.fmhy_action(row.id, row.action, row.url, row.title); } }
+                                }
+                            }
                         }
                     }
-                }
 
-                HorizontalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 8px;
-                    Field {
-                        text <=> root.store_index;
-                        placeholder: "Community index URL (optional)";
+                    SectionTitle { text: "EXTENSIONS"; }
+                    GlassCard {
+                        radius: 16px;
+                        height: 62px;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            cross-axis-alignment: center;
+                            Text { text: "Each extension runs as a separate process and never receives API keys, browser profiles or blocking rules."; color: Skin.ink-3; font-size: 11px; horizontal-stretch: 1; wrap: word-wrap; }
+                            Chip { label: "process isolation"; }
+                        }
+                    }
+                    HorizontalLayout {
                         horizontal-stretch: 1;
-                    }
-                    GlassButton { label: "Refresh"; clicked => { root.refresh_store(); } }
-                }
-
-                if root.extensions.length == 0: EmptyCard {
-                    title: "No extensions installed";
-                    body: "Turn on the curated list, or add a community index.";
-                }
-                ScrollView {
-                    vertical-stretch: 1;
-                    VerticalLayout {
                         spacing: 8px;
-                        for row in root.extensions: ExtCard {
-                            item: row;
-                            flip(id) => { root.toggle_ext(id); }
-                            configure => { root.nav(4); }
+                        Field {
+                            field-id: "store-index";
+                            text <=> root.store_index;
+                            placeholder: "Community index URL (optional)";
+                            horizontal-stretch: 1;
                         }
+                        GlassButton { label: "Refresh extensions"; compact: true; clicked => { root.refresh_store(); } }
+                    }
+                    if root.extensions.length == 0: EmptyCard {
+                        title: "No extensions installed";
+                        body: "Turn on the curated list, or add a community index.";
+                    }
+                    for row in root.extensions: ExtCard {
+                        item: row;
+                        flip(id) => { root.toggle_ext(id); }
+                        configure => { root.nav(4); }
                     }
                 }
             }
@@ -2080,6 +2333,101 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle { height: 4px; }
+                    SectionTitle { text: "POINTER, READING & GLASS"; }
+                    GlassCard {
+                        radius: 18px;
+                        shadow: true;
+                        VerticalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            SettingRow { label: "Pointer"; hint: "One coloured pointer everywhere. 24 px is the standard size.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    cross-axis-alignment: center;
+                                    GlassButton { label: "24 px"; compact: true; primary: root.pointer_size == 24; clicked => { root.pointer_size = 24; root.save_settings(); } }
+                                    GlassButton { label: "32 px"; compact: true; primary: root.pointer_size == 32; clicked => { root.pointer_size = 32; root.save_settings(); } }
+                                    GlassButton { label: "40 px"; compact: true; primary: root.pointer_size == 40; clicked => { root.pointer_size = 40; root.save_settings(); } }
+                                    GlassButton { label: "48 px"; compact: true; primary: root.pointer_size == 48; clicked => { root.pointer_size = 48; root.save_settings(); } }
+                                }
+                            }
+                            HairLine {}
+                            SettingRow { label: "High-contrast pointer"; hint: "Bright yellow pointer with a strong dark edge.";
+                                hcp := Toggle { checked: root.pointer_high_contrast; toggled => { root.pointer_high_contrast = hcp.checked; root.save_settings(); } }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Pointer preview"; hint: "Shown over bright and dark content at the selected size.";
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    Rectangle {
+                                        width: (root.pointer_size + 36) * 1px; height: 62px; border-radius: 12px;
+                                        background: #f4f7fb;
+                                        Image {
+                                            width: root.pointer_size * 1px; height: root.pointer_size * 1px;
+                                            x: 12px; y: 8px;
+                                            source: root.pointer_high_contrast ? (root.pointer_size >= 40 ? PointerStyle.h40 : root.pointer_size >= 32 ? PointerStyle.h32 : PointerStyle.h24) : (root.pointer_size >= 40 ? PointerStyle.n40 : root.pointer_size >= 32 ? PointerStyle.n32 : PointerStyle.n24);
+                                            accessible-label: "Pointer preview on light background";
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: (root.pointer_size + 36) * 1px; height: 62px; border-radius: 12px;
+                                        background: #05070c;
+                                        Image {
+                                            width: root.pointer_size * 1px; height: root.pointer_size * 1px;
+                                            x: 12px; y: 8px;
+                                            source: root.pointer_high_contrast ? (root.pointer_size >= 40 ? PointerStyle.h40 : root.pointer_size >= 32 ? PointerStyle.h32 : PointerStyle.h24) : (root.pointer_size >= 40 ? PointerStyle.n40 : root.pointer_size >= 32 ? PointerStyle.n32 : PointerStyle.n24);
+                                            accessible-label: "Pointer preview on dark background";
+                                        }
+                                    }
+                                }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Reduce motion"; hint: "Removes springs, transitions and automatic movement.";
+                                rm := Toggle { checked: root.reduce_motion; toggled => { root.reduce_motion = rm.checked; root.save_settings(); } }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Reduced transparency"; hint: "Uses readable tinted surfaces instead of glass.";
+                                rt := Toggle { checked: root.reduce_transparency; toggled => { root.reduce_transparency = rt.checked; root.save_settings(); } }
+                            }
+                            HairLine {}
+                            SettingRow { label: "High contrast"; hint: "Strong boundaries, focus rings and text contrast.";
+                                hc := Toggle { checked: root.high_contrast; toggled => { root.high_contrast = hc.checked; root.save_settings(); } }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Liquid glass"; hint: "Full adds layered light and edge work. Reduced cuts cost. Off uses solid surfaces.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    GlassButton { label: "Full"; compact: true; primary: root.glass_quality == "full"; clicked => { root.glass_quality = "full"; root.save_settings(); } }
+                                    GlassButton { label: "Reduced"; compact: true; primary: root.glass_quality == "reduced"; clicked => { root.glass_quality = "reduced"; root.save_settings(); } }
+                                    GlassButton { label: "Off"; compact: true; primary: root.glass_quality == "off"; clicked => { root.glass_quality = "off"; root.save_settings(); } }
+                                }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Session sleep timer"; hint: "Stops a film and saves its position, or pauses the browser and keeps its page.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    cross-axis-alignment: center;
+                                    Field { field-id: "sleep-minutes"; text <=> root.sleep_minutes; placeholder: "minutes"; width: 82px; }
+                                    GlassButton { label: "Apply"; compact: true; clicked => { root.sleep_apply(root.sleep_minutes); } }
+                                    GlassButton { label: "Clear"; compact: true; clicked => { root.sleep_clear(); } }
+                                    Text { text: root.sleep_status; color: root.sleep_armed ? Skin.amber-hi : Skin.ink-3; font-size: 10.5px; vertical-alignment: center; }
+                                }
+                            }
+                            HairLine {}
+                            SettingRow { label: "WireGuard profile"; hint: "A profile on the stick never starts by itself. An up tunnel is not proof all traffic uses it.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    cross-axis-alignment: center;
+                                    Field { field-id: "wg-profile"; text <=> root.wg_profile; placeholder: "name.conf"; width: 170px; }
+                                    GlassButton { label: root.wg_up ? "Stop tunnel" : "Start tunnel"; compact: true; clicked => { root.wireguard_action(!root.wg_up); } }
+                                    Chip { label: root.wg_up ? "interface up" : "off"; tone: root.wg_up ? Skin.green : Skin.ink-3; }
+                                }
+                            }
+                            if root.wg_text != "": Text { text: root.wg_text; color: Skin.ink-3; font-size: 10.5px; wrap: word-wrap; }
+                        }
+                    }
+
+                    Rectangle { height: 4px; }
                     GlassCard {
                         radius: 18px;
                         shadow: true;
@@ -2097,28 +2445,100 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+
+            // BROWSER: a contained view for Firefox with full uBlock Origin.
+            // Firefox runs as its own process and profile; Reel stays alive
+            // and can raise Firefox again without closing tabs.
+            if root.view == 5: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 16px;
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        PageTitle { text: "Browser"; vertical-alignment: center; }
+                        Chip { label: "Firefox + full uBlock Origin"; tone: Skin.amber-hi; }
+                        Rectangle { horizontal-stretch: 1; }
+                        GlassButton { label: "Return to Reel"; compact: true; clicked => { root.nav(0); } }
+                    }
+                    GlassCard {
+                        radius: 20px;
+                        shadow: true;
+                        height: 236px;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+                            Text { text: root.browser_status; color: Skin.ink; font-size: 13px; font-weight: 700; wrap: word-wrap; }
+                            Text { text: "Firefox opens in its own window. Use its toolbar uBlock Origin button for per-site off/on, a one-page retry with blocking off, and a way back to protection. Blocking starts before any web request, including restored tabs and new tabs."; color: Skin.ink-2; font-size: 11.5px; wrap: word-wrap; }
+                            Text { text: "Engine: \{root.browser_version} · uBlock Origin \{root.browser_ubo_version}"; color: Skin.ink-3; font-size: 11px; }
+                            Text { text: "Signed XPI: \{root.browser_ubo_path} · checksum \{root.browser_ubo_ok ? "verified" : "NOT verified"}"; color: root.browser_ubo_ok ? Skin.green : Skin.red; font-size: 10.5px; wrap: word-wrap; }
+                            Text { text: "Policy: \{root.browser_policy_path} · \{root.browser_policy_ok ? "deployed" : "not found"}"; color: Skin.ink-3; font-size: 10.5px; wrap: word-wrap; }
+                            Rectangle { height: 2px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                Field { field-id: "browser-url"; text <=> root.browser_url; placeholder: "Search or type an address, then Open"; horizontal-stretch: 1; }
+                                GlassButton { label: root.browser_running ? "Raise Firefox" : "Open Browser"; primary: true; clicked => { root.open_browser(root.browser_url); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                GlassButton { label: "FMHY start"; compact: true; clicked => { root.open_browser(""); } }
+                                GlassButton { label: root.browser_paused ? "Resume browser" : "Pause browser"; compact: true; clicked => { root.browser_pause_toggle(); } }
+                                GlassButton { label: "Back to Reel"; compact: true; clicked => { root.return_to_browser(); } }
+                                Text { text: root.browser_paused ? "Paused by sleep timer · page kept" : (root.browser_running ? "Firefox running in background" : "Firefox not started"); color: root.browser_paused ? Skin.amber-hi : Skin.ink-3; font-size: 10.5px; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                    GlassCard {
+                        radius: 18px;
+                        height: 150px;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "FILTER LISTS INCLUDED IN THE PINNED EXTENSION (USABLE OFFLINE)"; color: Skin.amber-hi; font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px; }
+                            Text { text: root.browser_lists; color: Skin.ink-2; font-size: 10.5px; wrap: word-wrap; }
+                            Text { text: "Loaded: the bundled lists above load at extension start, before any page request. Online, uBlock Origin updates its official lists from their published sources. Default network and cosmetic blocking starts from these lists; aggressive modes are not enabled."; color: Skin.ink-3; font-size: 10.5px; wrap: word-wrap; }
+                        }
+                    }
+                    GlassCard {
+                        radius: 18px;
+                        height: 108px;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 5px;
+                            Text { text: "ISOLATION AND UPDATES"; color: Skin.amber-hi; font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px; }
+                            Text { text: root.browser_update_text; color: Skin.ink-2; font-size: 10.5px; wrap: word-wrap; }
+                            Text { text: "Isolation: Firefox is a separate process with its own profile. FMHY runs through Reel's extension host and never gets browser data. This is process isolation, not a claim of a hardened sandbox."; color: Skin.ink-3; font-size: 10px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
         }
 
-        // Status shelf.
+        // Persistent compact status bar. It is outside full playback: the
+        // Slint window hides while mpv plays. Click System for full details.
         Rectangle {
-            height: 30px;
-            border-radius: 15px;
-            background: #ffffff08;
-            border-width: 1px;
-            border-color: #ffffff12;
+            height: 36px;
+            border-radius: 18px;
+            background: A11y.surface;
+            border-width: A11y.high-contrast ? 2px : 1px;
+            border-color: A11y.edge;
+            backdrop-blur: A11y.glass-full ? 10px : A11y.glass-on ? 4px : 0px;
             HorizontalLayout {
                 padding-left: 12px;
-                padding-right: 12px;
-                spacing: 12px;
+                padding-right: 8px;
+                spacing: 10px;
                 cross-axis-alignment: center;
                 Rectangle {
-                    width: 5px;
-                    height: 5px;
-                    border-radius: 3px;
+                    width: 6px; height: 6px; border-radius: 3px;
                     background: root.banner == "" ? Skin.green : Skin.amber;
-                    drop-shadow-blur: 5px;
-                    drop-shadow-color: root.banner == "" ? #3ddc9799 : #f5a52499;
                 }
+                Text { text: root.banner == "" ? "OK" : "Notice"; color: Skin.ink-3; font-size: 9px; font-weight: 700; }
                 Text {
                     text: root.status;
                     color: Skin.ink-3;
@@ -2127,20 +2547,30 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
+                Rectangle { width: 1px; height: 15px; background: #ffffff1c; }
+                // Network: symbol + words, never colour alone.
                 Text {
-                    text: root.gpu_line;
-                    color: Skin.ink-4;
-                    font-size: 10px;
-                    vertical-alignment: center;
+                    text: (root.iface_kind == "wifi" ? "Wi-Fi" : root.iface_kind == "ethernet" ? "Ethernet" : "No network") + " · " + root.internet_short;
+                    color: root.probe_state == 1 ? Skin.green : (root.probe_state == 2 ? Skin.amber-hi : Skin.ink-2);
+                    font-size: 10px; font-weight: 600; vertical-alignment: center;
+                    accessible-label: "Network: " + root.internet_text;
                 }
-                Rectangle { width: 1px; height: 14px; background: #ffffff14; }
+                // Power: never invents a battery reading.
                 Text {
-                    text: "REEL \{root.version}";
-                    color: Skin.ink-4;
-                    font-size: 9.5px;
-                    letter-spacing: 0.8px;
-                    vertical-alignment: center;
+                    text: root.has_battery ? ("Battery " + root.battery_pct + "% " + (root.battery_charging ? "charging" : "")) : (root.battery_text == "AC power · No battery" ? "AC · no battery" : "No battery");
+                    color: root.has_battery && root.battery_pct <= 15 ? Skin.red : Skin.ink-2;
+                    font-size: 10px; vertical-alignment: center;
+                    accessible-label: "Power: " + root.battery_text;
                 }
+                Text {
+                    text: "CPU " + root.cpu_pct + "% · RAM " + root.mem_pct + "%";
+                    color: Skin.ink-2; font-size: 10px; vertical-alignment: center;
+                    accessible-label: "Guest CPU " + root.cpu_pct + " percent, memory " + root.mem_pct + " percent";
+                }
+                if root.sleep_armed: Text { text: "Sleep " + root.sleep_status; color: Skin.amber-hi; font-size: 10px; vertical-alignment: center; }
+                Text { text: root.clock_text; color: Skin.ink; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                GlassButton { label: root.remote_open ? "Hide remote" : "Remote"; compact: true; clicked => { root.remote_open = !root.remote_open; } }
+                GlassButton { label: "System"; compact: true; clicked => { root.tray_open = true; root.tray_toggled(true); } }
             }
         }
     }
@@ -2171,6 +2601,7 @@ export component MainWindow inherits Window {
         background: @linear-gradient(180deg, #121a27f2 0%, #0b111bf7 100%);
         border-width: 1px;
         border-color: #ffffff2b;
+        backdrop-blur: A11y.glass-full ? 26px : A11y.glass-on ? 12px : 0px;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 18px;
         drop-shadow-color: #00000099;
@@ -2185,7 +2616,7 @@ export component MainWindow inherits Window {
         }
 
         // A click on empty panel space must not reach the close layer.
-        TouchArea { clicked => { } }
+        TouchArea { mouse-cursor: PointerStyle.cursor; clicked => { } }
 
         VerticalLayout {
             padding: 16px;
@@ -2255,18 +2686,37 @@ export component MainWindow inherits Window {
                                 Toggle { checked <=> root.bt_on; toggled => { root.bt_toggle(root.bt_on); } }
                             }
                             Rectangle { height: 1px; background: #ffffff10; }
+                            // Separate facts: interface, address, DHCP details and
+                            // internet result can never hide one another.
                             HorizontalLayout {
-                                horizontal-stretch: 1;
                                 spacing: 9px;
-                                Text { text: "Address"; color: Skin.ink-4; font-size: 10.5px; width: 62px; }
-                                Text {
-                                    text: root.ip_text == "" ? "no address" : root.ip_text;
-                                    color: Skin.ink-2;
-                                    font-family: "DejaVu Sans Mono";
-                                    font-size: 10.5px;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
+                                Text { text: "Interface"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: root.iface_text == "" ? "Not checked" : root.iface_text; color: Skin.ink-2; font-size: 10.5px; horizontal-stretch: 1; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 9px;
+                                Text { text: "Address"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: root.addr_text == "" ? root.ip_text : root.addr_text; color: Skin.ink-2; font-family: "DejaVu Sans Mono"; font-size: 10.5px; horizontal-stretch: 1; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 9px;
+                                Text { text: "DHCP / IP"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: root.dhcp_text == "" ? "Not checked" : root.dhcp_text; color: Skin.ink-2; font-size: 10px; horizontal-stretch: 1; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 9px;
+                                Text { text: "Internet"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: "Reachable: " + (root.probe_state == 1 ? "yes" : root.probe_state == 2 ? "no" : "not measured") + " · " + (root.internet_text == "" ? "No probe yet" : root.internet_text); color: root.probe_state == 1 ? Skin.green : (root.probe_state == 2 ? Skin.amber-hi : Skin.ink-2); font-size: 10px; horizontal-stretch: 1; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 9px;
+                                Text { text: "Last probe"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: root.last_probe_text; color: Skin.ink-3; font-size: 10px; horizontal-stretch: 1; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 9px;
+                                Text { text: "WireGuard"; color: Skin.ink-4; font-size: 10.5px; width: 70px; }
+                                Text { text: root.wg_text == "" ? "Not checked" : root.wg_text; color: root.wg_up ? Skin.green : Skin.ink-3; font-size: 10px; horizontal-stretch: 1; wrap: word-wrap; }
                             }
                         }
                     }
@@ -2307,7 +2757,7 @@ export component MainWindow inherits Window {
                                                 }
                                                 Text { text: row.detail; color: Skin.ink-4; font-size: 9px; vertical-alignment: center; }
                                             }
-                                            TouchArea { clicked => { root.wifi_ssid = row.ssid; } }
+                                            TouchArea { mouse-cursor: PointerStyle.cursor; clicked => { root.wifi_ssid = row.ssid; } }
                                         }
                                     }
                                 }
@@ -2437,6 +2887,122 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // On-screen keyboard. It sits over the bottom of the window and the
+    // layout keeps focus on the field above it; passwords stay masked.
+    if Osk.open: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 14px;
+        width: Math.min(980px, parent.width - 40px);
+        height: 214px;
+        border-radius: 22px;
+        background: A11y.reduce-transparency ? #0b1220fd : #0d1524f2;
+        border-width: A11y.high-contrast ? 2px : 1px;
+        border-color: A11y.edge;
+        backdrop-blur: A11y.glass-full ? 20px : A11y.glass-on ? 10px : 0px;
+        drop-shadow-blur: A11y.glass-on ? 30px : 0px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #000000a6;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 5px;
+                OskKey { label: "1"; pressed => { root.osk_key("1"); } }
+                OskKey { label: "2"; pressed => { root.osk_key("2"); } }
+                OskKey { label: "3"; pressed => { root.osk_key("3"); } }
+                OskKey { label: "4"; pressed => { root.osk_key("4"); } }
+                OskKey { label: "5"; pressed => { root.osk_key("5"); } }
+                OskKey { label: "6"; pressed => { root.osk_key("6"); } }
+                OskKey { label: "7"; pressed => { root.osk_key("7"); } }
+                OskKey { label: "8"; pressed => { root.osk_key("8"); } }
+                OskKey { label: "9"; pressed => { root.osk_key("9"); } }
+                OskKey { label: "0"; pressed => { root.osk_key("0"); } }
+                OskKey { label: "-"; pressed => { root.osk_key("-"); } }
+                OskKey { label: "."; pressed => { root.osk_key("."); } }
+                OskKey { label: "@"; pressed => { root.osk_key("@"); } }
+                OskKey { label: ":"; pressed => { root.osk_key(":"); } }
+                OskKey { label: "Backspace"; wide: true; pressed => { root.osk_key("Backspace"); } }
+                OskKey { label: "Hide"; primary: true; pressed => { Osk.open = false; root.osk_hide(); } }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                OskKey { label: "q"; pressed => { root.osk_key("q"); } }
+                OskKey { label: "w"; pressed => { root.osk_key("w"); } }
+                OskKey { label: "e"; pressed => { root.osk_key("e"); } }
+                OskKey { label: "r"; pressed => { root.osk_key("r"); } }
+                OskKey { label: "t"; pressed => { root.osk_key("t"); } }
+                OskKey { label: "y"; pressed => { root.osk_key("y"); } }
+                OskKey { label: "u"; pressed => { root.osk_key("u"); } }
+                OskKey { label: "i"; pressed => { root.osk_key("i"); } }
+                OskKey { label: "o"; pressed => { root.osk_key("o"); } }
+                OskKey { label: "p"; pressed => { root.osk_key("p"); } }
+                OskKey { label: "/"; pressed => { root.osk_key("/"); } }
+                OskKey { label: "_"; pressed => { root.osk_key("_"); } }
+                OskKey { label: "Enter"; wide: true; primary: true; pressed => { root.osk_key("Return"); } }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                OskKey { label: "a"; pressed => { root.osk_key("a"); } }
+                OskKey { label: "s"; pressed => { root.osk_key("s"); } }
+                OskKey { label: "d"; pressed => { root.osk_key("d"); } }
+                OskKey { label: "f"; pressed => { root.osk_key("f"); } }
+                OskKey { label: "g"; pressed => { root.osk_key("g"); } }
+                OskKey { label: "h"; pressed => { root.osk_key("h"); } }
+                OskKey { label: "j"; pressed => { root.osk_key("j"); } }
+                OskKey { label: "k"; pressed => { root.osk_key("k"); } }
+                OskKey { label: "l"; pressed => { root.osk_key("l"); } }
+                OskKey { label: ":"; pressed => { root.osk_key(":"); } }
+                OskKey { label: "?"; pressed => { root.osk_key("?"); } }
+                OskKey { label: "="; pressed => { root.osk_key("="); } }
+                OskKey { label: "&"; pressed => { root.osk_key("&"); } }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                OskKey { label: "Shift"; wide: true; pressed => { root.osk_key("Shift"); } }
+                OskKey { label: "z"; pressed => { root.osk_key("z"); } }
+                OskKey { label: "x"; pressed => { root.osk_key("x"); } }
+                OskKey { label: "c"; pressed => { root.osk_key("c"); } }
+                OskKey { label: "v"; pressed => { root.osk_key("v"); } }
+                OskKey { label: "b"; pressed => { root.osk_key("b"); } }
+                OskKey { label: "n"; pressed => { root.osk_key("n"); } }
+                OskKey { label: "m"; pressed => { root.osk_key("m"); } }
+                OskKey { label: ","; pressed => { root.osk_key(","); } }
+                OskKey { label: "!"; pressed => { root.osk_key("!"); } }
+                OskKey { label: "+"; pressed => { root.osk_key("+"); } }
+                OskKey { label: "Tab"; wide: true; pressed => { root.osk_key("Tab"); } }
+                OskKey { label: "Space"; wide: true; pressed => { root.osk_key(" "); } }
+            }
+        }
+    }
+
+    // Remote helper strip: clearly named actions that work without a pointer.
+    if root.remote_open: Rectangle {
+        x: 20px;
+        y: parent.height - 142px;
+        width: Math.min(820px, parent.width - 40px);
+        height: 52px;
+        border-radius: 16px;
+        background: A11y.reduce-transparency ? #0b1220fd : #0d1524f2;
+        border-width: 1px;
+        border-color: A11y.edge;
+        backdrop-blur: A11y.glass-full ? 14px : A11y.glass-on ? 6px : 0px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text { text: "REMOTE"; color: Skin.amber-hi; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+            GlassButton { label: "Up"; compact: true; clicked => { root.osk_key("Up"); } }
+            GlassButton { label: "Down"; compact: true; clicked => { root.osk_key("Down"); } }
+            GlassButton { label: "Left"; compact: true; clicked => { root.osk_key("Left"); } }
+            GlassButton { label: "Right"; compact: true; clicked => { root.osk_key("Right"); } }
+            GlassButton { label: "Select"; compact: true; primary: true; clicked => { root.osk_key("Return"); } }
+            GlassButton { label: "Back"; compact: true; clicked => { root.osk_key("Escape"); if root.view != 0 && root.view != 5 { root.nav(0); } } }
+            GlassButton { label: "Backspace"; compact: true; clicked => { root.osk_key("Backspace"); } }
+            GlassButton { label: "Close"; compact: true; clicked => { root.remote_open = false; Osk.open = false; root.tray_open = false; root.osk_hide(); } }
         }
     }
 

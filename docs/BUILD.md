@@ -86,9 +86,9 @@ the rootless path is the supported one.
 
 | Target | Goal | Measured |
 |---|---|---|
-| Image size | under 400 MB | 563 MB x86_64, 729 MB arm64 — target missed |
-| Cold boot, x86_64 laptop | under 8 s | not measured on hardware; QEMU takes 40-90 s |
-| Cold boot, small ARM board | under 15 s | not measured on hardware |
+| Image size | under 400 MB | 661 MB x86_64, 819 MB arm64 — target missed |
+| Cold boot, x86_64 laptop | under 8 s | not measured on hardware; x86_64 QEMU with KVM reached Home in about 15–20 s here |
+| Cold boot, small ARM board | under 15 s | not measured on hardware; the arm64 image was not booted here |
 
 Use `REEL_SQUASH_COMP=zstd` for a faster, larger image while developing.
 `REEL_JOBS` sets the number of mksquashfs processes.
@@ -149,3 +149,16 @@ Slint code that the image runs. State goes to `~/.local/state/reel` unless
 On a booted image the player reads the screen size, fills it, and scales the
 UI by `height / 720` through `SLINT_SCALE_FACTOR`. It also watches for display
 size changes, so a VM window that goes fullscreen after boot is rescaled.
+
+
+## Browser assets and FMHY catalogue in the image (0.3.0)
+
+`image/build.sh` copies `image/browser/` into `/usr/share/reel/browser/` in the
+rootfs: the pinned signed `ublock-origin-1.77.4.xpi`, `policies.json`,
+`ublock-info.json`, and the local `home.html` start page. It also writes
+`policies.json` to `/usr/lib/firefox/distribution/` when that directory
+exists and to `/etc/firefox/policies/`, and copies the FMHY catalogue overlay
+to `/usr/share/reel/fmhy/catalogue.json`. The `firefox` and `xdotool` packages
+come from Void Linux for both architectures. The image build sets
+`REEL_DIST_DIR` if you want the large `.img` files outside the checkout; the
+default remains `dist/`.

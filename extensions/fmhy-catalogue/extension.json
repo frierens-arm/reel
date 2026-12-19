@@ -1,0 +1,9 @@
+{
+  "id": "fmhy-catalogue",
+  "name": "FMHY catalogue",
+  "description": "Official FMHY catalogue snapshot with offline search, categories and alternatives. Links open in Firefox; it never receives browser profiles, passwords, site settings or blocking rules. Curated list, not proof a site is safe.",
+  "category": "catalogue",
+  "version": "1.0.0",
+  "entry": "",
+  "permissions": []
+}

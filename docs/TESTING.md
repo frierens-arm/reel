@@ -1,149 +1,114 @@
-# Testing
+# Testing and test status
 
-Reel is tested in virtual machines. Real hardware is not available to this
-project yet. This page says exactly what was run, on which setup, and what is
-still unproven.
+This file says what was checked, how, and what is still unverified. The
+0.3.0 build host is a Linux container with 2 vCPUs, 3.8 GB RAM and no physical
+display. QEMU x86_64 ran with KVM. There was no Mac/UTM, no Firefox session
+and no screen reader. The limits below are real limits of that machine.
 
-## Automated
+## Automated checks run on the build host
 
-```sh
-cargo test
-```
+| Check | Result |
+|---|---|
+| `cargo test --release --workspace` | Passed: 58 tests in `reel`, 17 in `reel-flasher`; the `ext_host` binary has 0 unit tests. Covers settings round trip and old-file defaults, network facts and battery text, WireGuard profile parsing, FMHY catalogue parsing/assemble/offline search/hand-off actions, browser policy text and pinned XPI checksum, pointer sizes, sleep timer status, watch-state merge and SigV4. |
+| Slint UI compile | Passed. `app.slint` compiles with the custom mouse cursor feature and the new Browser, Store, Settings, OSK, remote and status bar views. |
+| Shell syntax | `sh -n` passed for `build.sh`, `image/build.sh` and `reel-session`. |
+| Release build | `cargo build --release` for x86_64 and aarch64, then `image/build.sh` for both architectures. See the build log summary below. |
+| Image structure | Verified with `file`, `sfdisk`, `mcopy`, `sha256sum` and a FAT listing: GPT, EFI System Partition, BOOTX64.EFI / BOOTAA64.EFI, kernels of the expected architecture, initramfs, squashfs, browser assets and policy file present. |
+| Image checksums | Re-computed from the finished files and compared with the published `.sha256` files. |
 
-Unit tests cover:
+## What was not tested here (and must not be claimed)
 
-- file-name parsing (`S01E02`, `1x02`, absolute anime numbers),
-- watch-state merge and resume ordering,
-- settings round-trip and secret redaction in reports,
-- AniSkip interval parsing,
-- share name and URL handling, WebDAV/S3 SigV4, torrent range/bitfield logic,
-- extension ids, index parsing and archive traversal rejection,
-- flasher argument and image selection logic.
+- **UTM on macOS and real VM display scaling.** No macOS/UTM was available.
+  QEMU with the downloaded UEFI firmware was the only VM check (see below).
+- **Pointer on the actual image.** On the x86_64 QEMU image, a screenshot of
+  Home showed the coloured pointer at the pointer position, and after mouse
+  clicks the pointer was drawn on the Store and Settings tabs. Pointer sizes,
+  high contrast, the boot screen, text fields, video and Firefox were not
+  exercised on a running image.
+- **On-screen keyboard and remote on the actual image.** The Remote strip was
+  opened on the x86_64 QEMU image and showed Up, Down, Left, Right, Select,
+  Back, Backspace, Close and Hide remote. The code paths for the on-screen
+  keyboard exist: field focus opens it, keys use `xdotool` in the image with a
+  Slint key-event fallback, passwords stay masked by `InputType.password`.
+  OSK typing, remote button actions, password masking and switching fields
+  were not exercised on a booted image.
+- **Firefox and uBlock Origin request blocking.** The image contains Void's
+  `firefox` package for each architecture, the official signed uBlock Origin
+  1.77.4 XPI from Mozilla Add-ons (SHA-256
+  `5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a`), the
+  enterprise policy file at both Linux locations and profile sideload. The XPI
+  contains the official offline lists (uBlock filters, Badware risks, Privacy,
+  Quick fixes, Unbreak, EasyList, EasyPrivacy and URL Haus). Real request
+  blocking, cosmetic element removal, a site that needs an exception, reload
+  and new-tab checks, online/offline first start, and per-site override
+  persistence were **not** run here. Do not call this verified blocking yet.
+- **Browser UI controls.** Back/forward/reload/address bar are Firefox's own
+  toolbar. Reel adds the separate Browser view, the `Back to Reel` bookmark
+  and toolbar entry, the loopback return bridge on `127.0.0.1:38123`, automatic
+  return when Firefox exits, and browser pause/resume by process group. These
+  were not clicked through on a running image.
+- **FMHY refresh online.** The bundled catalogue snapshot (16,879 entries,
+  211 categories, revision `563c0ab55a6f5d6b3a21f15513c23e4d0c0a749d`) is
+  included and offline search/parse tests pass. A live refresh from GitHub was
+  not performed inside the image. The refresh path writes atomically and keeps
+  the old working copy on failure.
+- **Screen readers.** Controls have accessible names and roles in Slint, but no
+  screen reader was run. No screen-reader test is claimed.
+- **Glass cost measurements.** The Slint project in this image uses the
+  software renderer. `backdrop-blur` is set on glass panels and is active with
+  Slint's Skia/GPU renderer, but the software renderer skips the blur pass and
+  uses the layered tint, edge light, colour fringe and shadow material. CPU
+  and memory with glass on/off, and blocked/unblocked pages, were **not**
+  measured on the image. No performance claim is made.
+- **Battery, Wi-Fi, Ethernet, Bluetooth, WireGuard tunnels, audio and hardware
+  decoding.** No battery is invented: without a battery Reel reports `No
+  battery` or `AC · no battery`. Hardware paths were not available in this
+  build container. The session script no longer starts WireGuard from a
+  present profile; a profile alone never enables a tunnel.
+- **Physical x86_64 laptops, ARM boards, Snapdragon X and Apple Silicon.**
 
-## VM matrix
+## QEMU smoke check
 
-| Test | Environment | Result |
-|---|---|---|
-| x86_64 image boots to the player | QEMU 8.2, OVMF, KVM, 2 vCPU, 2 GB RAM, virtio disk, `-vga std` | **Pass.** Reached Home. GPU reported “not found”, so the UI used the software renderer. |
-| x86_64 Compatibility boot | same, entry with `reel.compat=1` | **Pass.** The session logged “Compatibility mode: software decoding” and started the player. |
-| x86_64 plays a video with software decoding | attach a test file on a second disk | **Not run.** No test media was attached. |
-| arm64 image boots to the player | QEMU 8.2, AAVMF, TCG, 2 vCPU, 2 GB RAM, virtio disk, VGA | **Pass.** Reached Home. Software rendering. |
-| arm64 Compatibility boot | same | **Not run** as a separate boot; the same session script and entry are in the image. |
-| Combined `reel-usb.img` boots on x86_64 | QEMU 8.2 + OVMF | **See the note below.** |
-| Apple Silicon VM | UTM / Parallels / VMware Fusion, or QEMU/HVF via `tools/vm.sh` | **Not tested** (no Mac). The macOS code path exists but was not run here. |
-| Snapdragon X laptop | physical | **Not tested.** Check Secure Boot and USB boot in the firmware first. |
-| AMD laptop with the original Mio failure | physical | **Not tested.** The read-write render-node probe is in `compat.rs`; the fallback is tested in a VM. |
-| ARM boards and SBCs | physical | **Not tested.** |
-| Secure Boot | physical | **Not supported** (unsigned loader). |
+- **x86_64:** `tools/vm.sh x86_64 dist/reel-x86_64.img` booted the image in
+  QEMU/OVMF with KVM to Home. The screenshot showed the coloured pointer, the
+  header, Home with no library files on this machine, and the status bar with
+  `Ethernet · No connection`, `No battery`, CPU/RAM and the clock. Mouse clicks
+  sent through QEMU QMP opened Store (FMHY catalogue loaded from the bundled
+  snapshot, 16,879 entries), Settings, the Remote strip and the System panel
+  with separate Interface, Address, DHCP/IP, Internet, Last probe and
+  WireGuard rows. The Store header caption is still clipped at the right edge
+  on this 1280x800 screen; the same curated-list and not-a-safety-proof notice
+  is fully visible inside the FMHY card below it.
+- **aarch64:** the image was built and its structure and checksum verified,
+  but it was not booted here.
+- QEMU on macOS and physical hardware were not tested.
 
-### The actual runs
+## Manual checklist for a tester with UTM or hardware
 
-```text
-Date:     2026-12-13
-Host:     Linux x86_64, no root, QEMU 8.2 (Ubuntu build), OVMF/AAVMF 2024.02
-x86_64:   PASS  QEMU/OVMF/KVM, boots to Home, normal mode, software decode
-arm64:    PASS  QEMU/AAVMF/TCG, boots to Home, normal mode, software decode
-compat:   PASS  x86_64 with reel.compat=1; session selected software decode
-USB:      PASS  dist/reel-usb.img on x86_64 QEMU/OVMF
-size:     563 MB x86_64, 729 MB arm64, 1.2 GB combined USB
-boot:     x86_64 QEMU reaches the player in about 40-90 s with xz;
-          arm64 TCG needs about 2 min. These are not hardware numbers.
-```
-
-The screenshots are [x86_64 Home](screenshot-x86-home.png) and
-[arm64 Home](screenshot-arm-home.png). Both were taken by `tools/vm.sh` after
-the session logged `starting player`.
-
-### What the tests prove
-
-- The GPT/FAT layout, systemd-boot entries, kernel, initramfs, squashfs,
-  overlay, runit service, Xorg, and the Slint UI all work together.
-- The state folder is a separate writable vfat mount at `/reel`; the boot log
-  shows the mount and the session writes there.
-- Compatibility mode passes `reel.compat=1` through the initramfs and the
-  session switches to software decoding.
-
-### What the tests do not prove
-
-- Playback. No video or audio file was attached to the VM.
-- GPU decoding, HDMI audio, Wi-Fi, Bluetooth, gamepads, touch, SMB/NFS/SFTP/
-  FTP/WebDAV, torrent streaming and WireGuard.
-- Boot time on real hardware. The 8 s laptop and 15 s ARM board targets are
-  goals, not measurements.
-- The 400 MB image target. The current images are above it; see below.
-- Apple Silicon virtual machines and Snapdragon X firmware behaviour.
-- The macOS branch of `tools/vm.sh` (Homebrew QEMU and firmware, HVF).
-- Secure Boot. The loader is unsigned.
-
-## Size
-
-| Image | Size (decimal) | Target | Status |
-|---|---|---|---|
-| `reel-x86_64.img` | 563 MB | under 400 MB | Over target |
-| `reel-aarch64.img` | 729 MB | under 400 MB | Over target |
-| `reel-usb.img` | 1.2 GB | both images on one stick | Expected to be the sum |
-
-The images use xz-compressed squashfs. The largest remaining parts are the
-Mesa/LLVM graphics stack (needed for the normal `vo=gpu` path and AMD VA-API),
-the kernel modules, and firmware for AMD, Qualcomm, Intel Wi-Fi and Ethernet.
-Removing LLVM and Mesa would save about 150-200 MB, but would break normal GPU
-playback; the project keeps the working driver stack and records the miss.
-The boot menu timeout is 2 s.
-
-## Manual test: playback
-
-1. Prepare a short video (any H.264/H.265 file you own).
-2. Put it on a second raw disk and attach it to QEMU, or copy it onto the FAT
-   partition under a folder such as `media/` before flashing. Reel mounts the
-   stick at `/reel`; media there is not scanned by default. Attach a second disk
-   instead, which Reel mounts read-only under `/media/disks`.
-3. In Reel → Library, press Refresh, then Play.
-4. The Reel window hides and mpv shows the video.
-5. Press `q` in mpv, or wait for the end. Reel returns.
-6. `reel-state/watch.json` on the stick has the position.
-
-## Manual test: extensions
-
-1. Settings → Store, turn on **Intro database** and **Next up**.
-2. Play an anime episode with a MyAnimeList match. AniSkip intervals are
-   applied by the bundled mpv Lua script.
-3. Turn the community index URL on only if you trust the index. Extensions run
-   as separate processes with a 10 s timeout and no settings.
-
-## Manual test: status menu, Wi-Fi and Bluetooth
-
-1. Click the status chip at the top right of the header. It shows the time,
-   battery, Wi-Fi, Bluetooth, CPU and memory.
-2. Turn Wi-Fi on, press **Scan**, pick your network, type the password and
-   press **Connect**. The line above the list shows the result.
-3. The address row shows the new IPv4 address. Open Library and press
-   **Refresh** to see files from a network share.
-4. Reboot. Reel joins the saved network without a click. **Forget** in the
-   status menu removes it again.
-5. Bluetooth: turn it on, press **Scan for devices**, then **Pair** on a
-   headset. **Connect** and **Disconnect** work on paired devices.
-6. Save a bug report: the Wi-Fi password is replaced by `set (hidden)`.
-   `reel-state/logs/` and `reel-state/reports/` hold the rest; there is no
-   shell on the image to run `nmcli` or `bluetoothctl` yourself.
-
-## Manual test: compatibility fallback
-
-1. Boot normally and kill the player three times before it runs 20 seconds
-   (for example `pkill reel` over the serial console).
-2. The next start shows the Compatibility line and uses software decoding.
-3. `reel-state/failures` contains `3` and `last-failure` contains the reason.
-4. Settings → Save bug report writes a redacted report under
-   `reel-state/reports/`.
-
-## Boot time measurement
-
-The serial log has monotonic kernel timestamps only up to userspace. For a fair
-measurement:
-
-```sh
-tools/vm.sh x86_64
-grep -E 'reel: (session start|display .*starting player)' dist/vm-x86_64/serial.log
-```
-
-On a physical laptop, use a stopwatch from power-on to the library. The target
-is 8 seconds on a modern x86_64 laptop and 15 seconds on a small ARM board.
+1. Boot the image. The coloured pointer must be visible at once on the boot
+   screen and stay at its position. Pressing a key or clicking skips boot.
+2. Home: pointer at 24 px on dark panels and bright thumbnails. Settings →
+   Pointer: change size and high contrast; check both previews; reboot and check
+   the choice was kept.
+3. Library → magnet field: tap it; the OSK opens without covering the field.
+   Type, move the caret, Backspace, Hide. A physical keyboard must still work.
+   Share password and WebDAV/S3 password fields must show dots, never clear
+   text.
+4. System status bar: click System. Check interface, address, DHCP/IP, Internet
+   result and last probe time are separate, and that no battery shows
+   `No battery`/`AC`. Pull Wi-Fi/Ethernet and check the offline state and
+   last-measured time.
+5. Sleep timer: set 1 minute in Settings or on the film screen (F8 cycles
+   15/30/60/120 and F9 clears in the mpv player). Start a film; it must stop
+   and save its position. Set it again and pause/keep Firefox open; Firefox
+   must show `Paused` in Reel and resume with its page kept.
+6. Store: search `fmhy`, see catalogue vs playable labels, open a catalogue
+   page in Firefox. Check `Back to Reel` returns without closing Firefox.
+   Close Firefox; Reel must come back.
+7. Firefox: check the uBlock Origin button is present, the dashboard shows
+   active lists, and a test page with a blocked script/element loads correctly
+   online and offline. Remove a per-site override and confirm protection
+   returns.
+8. Accessibility: high contrast, reduced motion, reduced transparency and glass
+   off in Settings; confirm readable boundaries, no motion and the saved
+   values after reboot.

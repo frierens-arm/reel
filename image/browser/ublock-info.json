@@ -1,0 +1,47 @@
+{
+  "id": "uBlock0@raymondhill.net",
+  "version": "1.77.4",
+  "file": "ublock-origin-1.77.4.xpi",
+  "sha256": "5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a",
+  "source": "https://addons.mozilla.org/firefox/downloads/file/5316374/ublock_origin-1.77.4.xpi",
+  "license": "GPL-3.0",
+  "bundled_lists": [
+    {
+      "file": "assets/ublock/badlists.txt",
+      "bytes": 5299
+    },
+    {
+      "file": "assets/ublock/badware.min.txt",
+      "bytes": 164341
+    },
+    {
+      "file": "assets/ublock/privacy.min.txt",
+      "bytes": 140989
+    },
+    {
+      "file": "assets/ublock/quick-fixes.min.txt",
+      "bytes": 73373
+    },
+    {
+      "file": "assets/ublock/filters.min.txt",
+      "bytes": 1945082
+    },
+    {
+      "file": "assets/ublock/unbreak.min.txt",
+      "bytes": 178828
+    },
+    {
+      "file": "assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt",
+      "bytes": 13030498
+    },
+    {
+      "file": "assets/thirdparties/easylist/easyprivacy.txt",
+      "bytes": 1512485
+    },
+    {
+      "file": "assets/thirdparties/easylist/easylist.txt",
+      "bytes": 2085675
+    }
+  ],
+  "verified_from_xpi": true
+}
