@@ -35,9 +35,12 @@ binary from Homebrew is used, with Apple's Hypervisor.framework, when the image
 matches the host CPU. Homebrew's QEMU has no HVF on macOS 14 or older; there
 the script uses TCG and warns. Use UTM for native speed on those systems. Other
 combinations also run under TCG and are slow.
-`REEL_VM_TIMEOUT` changes the wait, for example
-`REEL_VM_TIMEOUT=900 tools/vm.sh aarch64`. For a short diagnostic run, use
-`REEL_VM_TIMEOUT=10 REEL_DEBUG=1 tools/vm.sh aarch64`.
+After the boot menu, the screen stays black while the kernel, X and the player
+start. This is normal. Keep the QEMU window open and wait. The script prints a
+progress line every 15 seconds and stops after 240 seconds by default. Under
+TCG the arm64 image needs about two minutes. `REEL_VM_TIMEOUT` changes the
+wait, for example `REEL_VM_TIMEOUT=600 tools/vm.sh aarch64`. For a short
+diagnostic run, use `REEL_VM_TIMEOUT=10 REEL_DEBUG=1 tools/vm.sh aarch64`.
 
 When the script stops, it prints the last serial log lines. `REEL_DEBUG=1`
 also prints the image size and writes QEMU's guest error, unimplemented device

@@ -236,13 +236,18 @@ fi
 
 # Wait for the player line in the serial log, then for the window.
 LIMIT=${REEL_VM_TIMEOUT:-240}
+echo "booting: keep the window open; the screen can stay black while Reel starts (limit ${LIMIT}s)"
 i=0
 while [ $i -lt "$LIMIT" ]; do
     if grep -q 'starting player' "$LOG" 2>/dev/null; then break; fi
     if ! kill -0 "$PID" 2>/dev/null; then
         RC=0
         wait "$PID" 2>/dev/null || RC=$?
-        echo "QEMU exited early (exit code $RC)." >&2
+        if [ "$RC" -eq 0 ]; then
+            echo "QEMU exited (exit code 0). The window may have been closed." >&2
+        else
+            echo "QEMU exited early (exit code $RC)." >&2
+        fi
         echo "--- qemu.log ---" >&2
         tail -n 30 "$WORK/qemu.log" >&2 || true
         echo >&2
@@ -263,6 +268,9 @@ while [ $i -lt "$LIMIT" ]; do
     fi
     sleep 1
     i=$((i + 1))
+    if [ $((i % 15)) -eq 0 ]; then
+        echo "still booting: ${i}s"
+    fi
 done
 if ! grep -q 'starting player' "$LOG" 2>/dev/null; then
     echo "VM did not reach the player within ${LIMIT}s" >&2
