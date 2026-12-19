@@ -75,8 +75,12 @@ if [ "$REUSE" = 0 ]; then
 fi
 
 # -- accounts and basic files -------------------------------------------------
+# Package INSTALL scripts do not run in a rootless unpack. dbus-daemon drops
+# to the dbus user (uid/gid 22, as /etc/sv/dbus/run uses) and bluez/Linux use
+# the bluetooth group, so both must exist here.
 printf '%s\n' \
     'root:x:0:0:root:/root:/bin/sh' \
+    'dbus:x:22:22:System Message Bus:/var/empty:/sbin/nologin' \
     'pulse:x:497:497:PulseAudio System Daemon:/var/run/pulse:/sbin/nologin' \
     'reel:x:1000:1000:Reel:/home/reel:/bin/sh' > "$ROOTFS/etc/passwd"
 printf '%s\n' \
@@ -84,17 +88,28 @@ printf '%s\n' \
     'bin:x:1:' \
     'daemon:x:2:' \
     'tty:x:5:' \
-    'utmp:x:22:' \
     'disk:x:6:' \
+    'utmp:x:14:' \
     'input:x:20:root' \
+    'network:x:21:' \
+    'dbus:x:22:' \
     'audio:x:63:root,reel' \
     'video:x:986:root,reel' \
     'render:x:987:root,reel' \
     'pulse:x:497:' \
     'pulse-access:x:498:root,reel' \
+    'bluetooth:x:499:' \
     'reel:x:1000:' > "$ROOTFS/etc/group"
 chmod 644 "$ROOTFS/etc/passwd" "$ROOTFS/etc/group"
 mkdir -p "$ROOTFS/home/reel" "$ROOTFS/root" "$ROOTFS/media/reel" "$ROOTFS/media/disks"
+# Directories that package INSTALL scripts would create. NetworkManager and
+# BlueZ write profiles, leases and paired devices here; / is an overlay.
+mkdir -p "$ROOTFS/var/empty" "$ROOTFS/var/lib/bluetooth" \
+    "$ROOTFS/var/lib/NetworkManager" \
+    "$ROOTFS/etc/NetworkManager/system-connections" \
+    "$ROOTFS/etc/NetworkManager/dispatcher.d/pre-up.d" \
+    "$ROOTFS/etc/NetworkManager/dispatcher.d/pre-down.d" \
+    "$ROOTFS/etc/NetworkManager/VPN"
 printf 'reel\n' > "$ROOTFS/etc/hostname"
 printf '127.0.0.1 localhost reel\n::1 localhost reel\n' > "$ROOTFS/etc/hosts"
 : > "$ROOTFS/etc/fstab"
@@ -121,7 +136,7 @@ chmod 755 "$ROOTFS/usr/local/bin" "$ROOTFS/etc/sv/reel"
 DEFAULT=$ROOTFS/etc/runit/runsvdir/default
 mkdir -p "$DEFAULT" "$ROOTFS/etc/runit/runsvdir"
 ln -sfn default "$ROOTFS/etc/runit/runsvdir/current"
-for svc in dbus udev bluetoothd NetworkManager; do
+for svc in dbus udevd bluetoothd NetworkManager; do
     if [ -d "$ROOTFS/etc/sv/$svc" ]; then
         ln -sf "/etc/sv/$svc" "$DEFAULT/$svc"
     fi
@@ -129,6 +144,12 @@ done
 ln -sf /etc/sv/reel "$DEFAULT/reel"
 # X owns vt1. Do not race with a getty on it.
 rm -f "$DEFAULT/agetty-tty1"
+# The dbus package INSTALL script makes the activation helper setuid root.
+# Without it dbus-daemon (running as dbus) cannot start wpa_supplicant, so
+# NetworkManager has no Wi-Fi backend. mksquashfs -all-root sets the owner.
+if [ -f "$ROOTFS/usr/libexec/dbus-daemon-launch-helper" ]; then
+    chmod 4755 "$ROOTFS/usr/libexec/dbus-daemon-launch-helper"
+fi
 
 # -- app ----------------------------------------------------------------------
 APP=$BUILD/target/$TARGET/release/reel
@@ -185,15 +206,25 @@ mkdir -p "$ROOTFS/usr/share/locale"
 
 # Firmware: keep what a laptop can meet. Server NIC, NVIDIA and Marvell
 # firmware alone is hundreds of megabytes and cannot be used by Reel.
+# Keep intel/ and mediatek/: they hold the Intel Wi-Fi (intel/iwlwifi) and
+# Bluetooth (intel/ibt-*) firmware and the MediaTek Wi-Fi/Bluetooth firmware
+# that laptops need. Intel GPU firmware is in i915/ and xe/, not intel/.
 FW=$ROOTFS/usr/lib/firmware
 for d in nvidia mellanox mrvl qed liquidio netronome asihpi dpaa2 fsl \
          cxgb4 bnx2x s5p-mfc tehuti netxen myri10ge tigon sxgbe smsc \
          emulex vxge; do
     rm -rf "$FW/$d"
 done
-# Intel's directory is GPU/audio DSP firmware. Intel Wi-Fi and Bluetooth
-# firmware (iwlwifi-*, ibt-*) is at the top level and stays.
-rm -rf "$FW/intel" "$FW/mediatek"
+# Intel: keep Wi-Fi (iwlwifi/) and Bluetooth (ibt-*); drop audio DSP, camera,
+# QAT and other Intel firmware the player does not use.
+if [ -d "$FW/intel" ]; then
+    find "$FW/intel" -mindepth 1 -maxdepth 1 ! -name iwlwifi ! -name 'ibt*' -exec rm -rf {} + 2>/dev/null || true
+fi
+# MediaTek: keep client Wi-Fi/Bluetooth (top-level files, mt7925, mt7927);
+# drop access-point/router firmware (mt798x, mt799x).
+if [ -d "$FW/mediatek" ]; then
+    find "$FW/mediatek" -mindepth 1 -maxdepth 1 -type d ! -name mt7925 ! -name mt7927 -exec rm -rf {} + 2>/dev/null || true
+fi
 rm -f "$ROOTFS"/usr/lib/libz3.so* "$ROOTFS"/usr/lib/libpython3*.so*
 rm -rf "$ROOTFS/usr/share/icu"
 # One font family; the UI and subtitles use it.
@@ -262,10 +293,12 @@ fi
 
 echo "--> $ARCH: squashfs"
 SCOMP=${REEL_SQUASH_COMP:-xz}
+# -all-root: the rootless unpack leaves every file owned by the build user.
+# The live system needs root-owned files, including the setuid dbus helper.
 if [ "$SCOMP" = xz ]; then
-    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -comp xz -b 1M -Xdict-size 100% -processors "$JOBS" -no-progress
+    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -all-root -comp xz -b 1M -Xdict-size 100% -processors "$JOBS" -no-progress
 else
-    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -comp "$SCOMP" -b 1M -processors "$JOBS" -no-progress
+    "$MKSQUASHFS" "$ROOTFS" "$WORK/rootfs.squashfs" -noappend -all-root -comp "$SCOMP" -b 1M -processors "$JOBS" -no-progress
 fi
 mv "$WORK/rootfs.squashfs" "$ESP/reel/$ARCH/rootfs.squashfs"
 # The unpacked tree is no longer needed; recover the space for the image.
