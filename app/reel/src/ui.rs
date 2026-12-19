@@ -1,6 +1,7 @@
 //! The window, the browse logic and the playback thread.
 
 use crate::compat::{self, GpuReport};
+use crate::display;
 use crate::library::{self, MediaFile};
 use crate::mpv::{self, Player, VideoOptions};
 use crate::providers;
@@ -617,7 +618,59 @@ fn redact(value: &str) -> String {
     }
 }
 
+/// The screen size in kiosk mode (a booted stick or an image, including a VM
+/// on macOS). On a desktop dev run this is `None` and the UI opens in a
+/// normal 1280x720 window with the operating system's own scale factor.
+fn kiosk_screen() -> Option<(u32, u32)> {
+    let live = std::env::var("REEL_LIVE").ok().as_deref() == Some("1");
+    let from_env = std::env::var("REEL_SCREEN").ok().and_then(|s| display::parse_size(&s));
+    if from_env.is_some() || live {
+        // REEL_SCREEN can be stale on a VM whose display changes after boot,
+        // and the session may have found no output. Ask the X server.
+        return from_env.or_else(display::query);
+    }
+    None
+}
+
+/// A VM on macOS can change the guest display size at any time (for example
+/// when its window goes fullscreen). Re-read the screen size and rescale the
+/// window to fill it again.
+fn watch_display(weak: Weak<MainWindow>, first: (u32, u32)) {
+    let mut screen = first;
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(2));
+        let Some(found) = display::query() else { continue };
+        if found == screen {
+            continue;
+        }
+        screen = found;
+        let (w, h) = found;
+        let scale = display::scale_for(w, h);
+        eprintln!("reel: display is now {w}x{h}, ui scale {scale}");
+        let weak = weak.clone();
+        let sent = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+                ui.window().set_position(slint::PhysicalPosition::new(0, 0));
+                ui.window().set_size(slint::PhysicalSize::new(w, h));
+                ui.window().request_redraw();
+            }
+        });
+        if sent.is_err() {
+            break;
+        }
+    });
+}
+
 pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
+    // The scale must be set before Slint creates its window.
+    let screen = kiosk_screen();
+    if let Some((w, h)) = screen {
+        std::env::set_var("REEL_SCREEN", format!("{w}x{h}"));
+        if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+            std::env::set_var("SLINT_SCALE_FACTOR", format!("{:.3}", display::scale_for(w, h)));
+        }
+    }
     let app = Arc::new(Mutex::new(App::new(gpu.clone(), compat_reason.clone())));
     let ui = MainWindow::new().map_err(|e| format!("window: {e}"))?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -625,12 +678,17 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         ui.set_booting(false);
     }
 
-    // Without a window manager, a kiosk window must ask for the screen size.
-    if let Ok(screen) = std::env::var("REEL_SCREEN") {
-        if let Some((w, h)) = screen.split_once('x') {
-            if let (Ok(w), Ok(h)) = (w.trim().parse::<u32>(), h.trim().parse::<u32>()) {
-                ui.window().set_size(slint::PhysicalSize::new(w, h));
-            }
+    match screen {
+        Some((w, h)) => {
+            // Without a window manager, a kiosk window must place itself and
+            // ask for the whole screen size.
+            ui.window().set_position(slint::PhysicalPosition::new(0, 0));
+            ui.window().set_size(slint::PhysicalSize::new(w, h));
+        }
+        None => {
+            // Dev run, also on a Mac: the 1280x720 baseline in a normal
+            // window. Leave the OS scale factor (for example Retina) alone.
+            ui.window().set_size(slint::LogicalSize::new(1280.0, 720.0));
         }
     }
 
@@ -1166,5 +1224,8 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
     }
 
     start_monitor(ui.as_weak());
+    if let Some(screen) = screen {
+        watch_display(ui.as_weak(), screen);
+    }
     ui.run().map_err(|e| e.to_string())
 }

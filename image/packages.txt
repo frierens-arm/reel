@@ -56,6 +56,7 @@ e2fsprogs
 fuse
 xrandr
 xset
+xdpyinfo
 # Firmware
 linux-firmware-amd %x86_64
 linux-firmware-intel %x86_64

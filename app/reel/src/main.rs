@@ -2,6 +2,7 @@
 //! point of view: library, metadata, shares, extension store and playback.
 
 mod compat;
+mod display;
 mod http;
 mod library;
 mod mpv;

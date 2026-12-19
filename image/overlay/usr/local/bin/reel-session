@@ -117,14 +117,24 @@ while :; do
     # Ask the driver for the monitor's preferred mode. Some machines start at
     # 1280x720 on a larger panel; a kiosk must use the whole screen.
     xrandr --auto >> "$STATE/logs/display.log" 2>&1 || true
-    xrandr --query >> "$STATE/logs/display.log" 2>&1 || true
-    screen=$(xrandr --query 2>/dev/null | awk '/ connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, a, "+"); print a[1]; exit } }')
+    query=$(xrandr --query 2>/dev/null || true)
+    printf '%s\n' "$query" >> "$STATE/logs/display.log"
+    # Prefer the geometry of a connected output. Some drivers (the fbdev
+    # fallback, and some VM displays) list no output geometry; then use the
+    # screen's current size, then xdpyinfo. On a Mac VM the display can also
+    # change after the player starts; the player watches for that itself.
+    screen=$(printf '%s\n' "$query" | awk '/ connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, a, "+"); print a[1]; exit } }')
+    if [ -z "$screen" ]; then
+        screen=$(printf '%s\n' "$query" | awk '/^Screen [0-9]+:/ { for (i = 1; i <= NF; i++) if ($i == "current" && $(i + 2) == "x") { h = $(i + 3); sub(/[^0-9].*$/, "", h); print $(i + 1) "x" h; exit } }')
+    fi
+    if [ -z "$screen" ] && command -v xdpyinfo >/dev/null 2>&1; then
+        screen=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ { print $2; exit }')
+    fi
     [ -n "$screen" ] || screen=1280x720
-    # The UI is drawn for 1280x720. Scale it up on a larger screen so the
-    # window fills the display and text stays readable.
-    scale=$(printf '%s\n' "$screen" | awk -Fx '{ s = $2 / 720; if (s < 1) s = 1; if (s > 3) s = 3; printf "%.2f", s }')
-    say "display $screen, ui scale $scale, starting player"
-    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" WINIT_X11_SCALE_FACTOR="$scale" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
+    # The player fills this screen and scales the 1280x720 UI by height/720
+    # (SLINT_SCALE_FACTOR, set by the player before its window exists).
+    say "display $screen, starting player"
+    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
     code=$?
     if [ "$code" -ne 0 ]; then
         say "player log: $(head -4 "$STATE/logs/player.log" 2>/dev/null | tr '\n' ' ')"

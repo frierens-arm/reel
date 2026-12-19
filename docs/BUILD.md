@@ -129,3 +129,23 @@ cargo run -p reel                  # UI, for development on an X11 desktop
 For a development run, set `REEL_MEDIA_DIRS=/path/to/videos` and
 `REEL_STATE_DIR=/tmp/reel-state`. `REEL_FORCE_COMPAT=1` sets software
 decoding. mpv must be installed on the host.
+
+### UI development on a Mac
+
+The player UI is a plain Rust + Slint app. It runs natively on macOS without
+a VM, so layout and style changes can be checked in a normal resizable window
+before booting an image:
+
+```sh
+cargo run -p reel -- --no-boot
+```
+
+This opens the 1280x720 baseline layout and keeps the Mac's Retina scale
+factor. `--no-boot` skips the start screen. Playback and the system probes
+(GPU, Wi-Fi, Bluetooth) need the Linux image; everything else is the same
+Slint code that the image runs. State goes to `~/.local/state/reel` unless
+`REEL_STATE_DIR` is set.
+
+On a booted image the player reads the screen size, fills it, and scales the
+UI by `height / 720` through `SLINT_SCALE_FACTOR`. It also watches for display
+size changes, so a VM window that goes fullscreen after boot is rescaled.
