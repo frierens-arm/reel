@@ -36,7 +36,14 @@ matches the host CPU. Homebrew's QEMU has no HVF on macOS 14 or older; there
 the script uses TCG and warns. Use UTM for native speed on those systems. Other
 combinations also run under TCG and are slow.
 `REEL_VM_TIMEOUT` changes the wait, for example
-`REEL_VM_TIMEOUT=900 tools/vm.sh aarch64`.
+`REEL_VM_TIMEOUT=900 tools/vm.sh aarch64`. For a short diagnostic run, use
+`REEL_VM_TIMEOUT=10 REEL_DEBUG=1 tools/vm.sh aarch64`.
+
+When the script stops, it prints the last serial log lines. `REEL_DEBUG=1`
+also prints the image size and writes QEMU's guest error, unimplemented device
+and CPU reset messages to `dist/vm-<arch>/qemu-debug.log`. The script writes
+the QEMU command line at the top of `qemu.log`. If QEMU exits early, the
+script prints its exit code, the end of `qemu.log` and the end of `serial.log`.
 
 The VM has no hardware video decoder. Reel probes the render node, finds no
 usable VA-API path (or is on ARM where hardware decoding is off), and plays with

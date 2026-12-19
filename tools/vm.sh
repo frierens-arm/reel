@@ -36,7 +36,8 @@ mkdir -p "$WORK"
 LOG=$WORK/serial.log
 SHOT=$WORK/screen.png
 QMP=$WORK/qmp.sock
-rm -f "$LOG" "$SHOT" "$QMP"
+DEBUG=${REEL_DEBUG:-0}
+rm -f "$LOG" "$SHOT" "$QMP" "$WORK/qemu-debug.log"
 
 # QEMU: an explicit REEL_QEMU, the build tools, then PATH and the usual install
 # prefixes. Homebrew on Apple Silicon uses /opt/homebrew, Intel Macs and Linux
@@ -208,8 +209,16 @@ esac
 if [ -n "$QEMU_DATA" ]; then
     set -- "$@" -L "$QEMU_DATA"
 fi
+if [ "$DEBUG" = 1 ]; then
+    set -- "$@" -D "$WORK/qemu-debug.log" -d guest_errors,unimp,cpu_reset
+fi
 
-"$QEMU" "$@" >"$WORK/qemu.log" 2>&1 &
+{
+    printf 'cmd:'
+    for a in "$QEMU" "$@"; do printf ' %s' "$a"; done
+    printf '\n'
+} >"$WORK/qemu.log"
+"$QEMU" "$@" >>"$WORK/qemu.log" 2>&1 &
 PID=$!
 cleanup() { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
@@ -219,6 +228,11 @@ if [ "$OS" = Darwin ]; then
 else
     echo "vnc: vnc://127.0.0.1:$VNC_PORT (no window is opened)"
 fi
+if [ "$DEBUG" = 1 ]; then
+    echo "image: $IMAGE ($(wc -c <"$IMAGE" | tr -d ' ') bytes)"
+    echo "serial log: $LOG"
+    echo "qemu debug log: $WORK/qemu-debug.log"
+fi
 
 # Wait for the player line in the serial log, then for the window.
 LIMIT=${REEL_VM_TIMEOUT:-240}
@@ -226,8 +240,25 @@ i=0
 while [ $i -lt "$LIMIT" ]; do
     if grep -q 'starting player' "$LOG" 2>/dev/null; then break; fi
     if ! kill -0 "$PID" 2>/dev/null; then
-        echo "QEMU exited early. Log:" >&2
-        tail -30 "$WORK/qemu.log" >&2 || true
+        RC=0
+        wait "$PID" 2>/dev/null || RC=$?
+        echo "QEMU exited early (exit code $RC)." >&2
+        echo "--- qemu.log ---" >&2
+        tail -n 30 "$WORK/qemu.log" >&2 || true
+        echo >&2
+        if [ -s "$LOG" ]; then
+            echo "--- serial.log (last 40 lines) ---" >&2
+            tail -n 40 "$LOG" >&2 || true
+            echo >&2
+        else
+            echo "serial.log is empty: $LOG" >&2
+        fi
+        if [ -s "$WORK/qemu-debug.log" ]; then
+            echo "--- qemu-debug.log (last 20 lines) ---" >&2
+            tail -n 20 "$WORK/qemu-debug.log" >&2 || true
+            echo >&2
+        fi
+        echo "logs: $WORK" >&2
         exit 1
     fi
     sleep 1
@@ -235,7 +266,20 @@ while [ $i -lt "$LIMIT" ]; do
 done
 if ! grep -q 'starting player' "$LOG" 2>/dev/null; then
     echo "VM did not reach the player within ${LIMIT}s" >&2
-    tail -40 "$LOG" >&2 || true
+    if [ -s "$LOG" ]; then
+        echo "--- serial.log (last 40 lines) ---" >&2
+        tail -n 40 "$LOG" >&2 || true
+        echo >&2
+    else
+        echo "serial.log is empty or missing: $LOG" >&2
+    fi
+    if [ -f "$WORK/qemu-debug.log" ]; then
+        echo "--- qemu.log ---" >&2
+        tail -n 20 "$WORK/qemu.log" >&2 || true
+        echo >&2
+        echo "debug log: $WORK/qemu-debug.log" >&2
+    fi
+    echo "logs: $WORK" >&2
     exit 1
 fi
 sleep "${REEL_SCREENSHOT_DELAY:-8}"
