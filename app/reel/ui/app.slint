@@ -1239,7 +1239,7 @@ component OskKey inherits Rectangle {
     in property <bool> primary: false;
     callback pressed();
     height: 34px;
-    width: wide ? 150px : 42px;
+    width: wide ? 112px : 35px;
     horizontal-stretch: wide ? 1 : 0;
     border-radius: 9px;
     background: primary ? Skin.amber : (tch.has-hover ? #ffffff33 : #ffffff1a);
@@ -2060,7 +2060,6 @@ export component MainWindow inherits Window {
                         PageTitle { text: "Store"; vertical-alignment: center; }
                         Chip { label: "FMHY catalogue · offline" ; tone: Skin.amber-hi; }
                         Rectangle { horizontal-stretch: 1; }
-                        Text { text: "Curated · not a safety proof"; color: Skin.ink-4; font-size: 10.5px; vertical-alignment: center; }
                     }
 
                     GlassCard {
@@ -2117,7 +2116,7 @@ export component MainWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             if root.fmhy_results.length == 0: Text {
-                                text: "Search finds catalogue sites alongside playable library files and saved watch positions. Favourites, history and custom links survive a failed refresh.";
+                                text: "Search finds catalogue sites alongside playable library files and saved watch positions. Search history stays on the stick.";
                                 color: Skin.ink-4;
                                 font-size: 10.5px;
                                 wrap: word-wrap;
@@ -2161,8 +2160,8 @@ export component MainWindow inherits Window {
                             padding-right: 16px;
                             spacing: 12px;
                             cross-axis-alignment: center;
-                            Text { text: "Each extension runs as a separate process and never receives API keys, browser profiles or blocking rules."; color: Skin.ink-3; font-size: 11px; horizontal-stretch: 1; wrap: word-wrap; }
-                            Chip { label: "process isolation"; }
+                            Text { text: "Extension entries are saved in your settings. The FMHY catalogue is bundled in the image and never receives API keys, browser profiles or blocking rules."; color: Skin.ink-3; font-size: 11px; horizontal-stretch: 1; wrap: word-wrap; }
+                            Chip { label: "local only"; }
                         }
                     }
                     HorizontalLayout {
@@ -2513,7 +2512,7 @@ export component MainWindow inherits Window {
                             spacing: 5px;
                             Text { text: "ISOLATION AND UPDATES"; color: Skin.amber-hi; font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px; }
                             Text { text: root.browser_update_text; color: Skin.ink-2; font-size: 10.5px; wrap: word-wrap; }
-                            Text { text: "Isolation: Firefox is a separate process with its own profile. FMHY runs through Reel's extension host and never gets browser data. This is process isolation, not a claim of a hardened sandbox."; color: Skin.ink-3; font-size: 10px; wrap: word-wrap; }
+                            Text { text: "Isolation: Firefox is a separate process with its own profile. The FMHY catalogue search runs inside Reel and never gets browser data. This is process separation, not a claim of a hardened sandbox."; color: Skin.ink-3; font-size: 10px; wrap: word-wrap; }
                         }
                     }
                 }
@@ -2890,12 +2889,12 @@ export component MainWindow inherits Window {
         }
     }
 
-    // On-screen keyboard. It sits over the bottom of the window and the
-    // layout keeps focus on the field above it; passwords stay masked.
+    // On-screen keyboard, docked at the lower left so fields and controls on
+    // the right side of panels stay visible. Passwords stay masked.
     if Osk.open: Rectangle {
-        x: (parent.width - self.width) / 2;
+        x: 20px;
         y: parent.height - self.height - 14px;
-        width: Math.min(980px, parent.width - 40px);
+        width: Math.min(840px, parent.width - 40px);
         height: 214px;
         border-radius: 22px;
         background: A11y.reduce-transparency ? #0b1220fd : #0d1524f2;
@@ -2924,6 +2923,8 @@ export component MainWindow inherits Window {
                 OskKey { label: "."; pressed => { root.osk_key("."); } }
                 OskKey { label: "@"; pressed => { root.osk_key("@"); } }
                 OskKey { label: ":"; pressed => { root.osk_key(":"); } }
+                OskKey { label: "←"; pressed => { root.osk_key("Left"); } }
+                OskKey { label: "→"; pressed => { root.osk_key("Right"); } }
                 OskKey { label: "Backspace"; wide: true; pressed => { root.osk_key("Backspace"); } }
                 OskKey { label: "Hide"; primary: true; pressed => { Osk.open = false; root.osk_hide(); } }
             }

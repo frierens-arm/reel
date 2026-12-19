@@ -599,6 +599,28 @@ pub fn wireguard_state() -> (String, bool, String) {
     )
 }
 
+/// wg-quick looks for `/etc/wireguard/<interface>.conf` when an interface
+/// name is used. The profile itself stays in the state folder; link it there
+/// so both `up <interface>` and `down <interface>` find the same file.
+fn link_wireguard_profile(profile: &str) -> Option<String> {
+    let path = crate::settings::state_dir().join(profile);
+    if !path.is_file() {
+        return None;
+    }
+    let stem = std::path::Path::new(profile).file_stem()?.to_str()?.to_string();
+    if stem.is_empty() {
+        return None;
+    }
+    let dir = std::path::PathBuf::from("/etc/wireguard");
+    if fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let link = dir.join(format!("{stem}.conf"));
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink(&path, &link).ok()?;
+    Some(stem)
+}
+
 pub fn wireguard_up(profile: &str) -> Result<String, String> {
     let profile = profile.trim();
     if profile.is_empty() || profile.contains("..") || profile.starts_with('/') {
@@ -608,9 +630,16 @@ pub fn wireguard_up(profile: &str) -> Result<String, String> {
     if !path.is_file() {
         return Err(format!("profile {profile} was not found in the state folder"));
     }
-    let out = run_input(&["wg-quick", "up", path.to_string_lossy().as_ref()], "", "20")?;
-    let _ = out;
-    Ok(format!("WireGuard started from {profile}. The internet probe is reported separately."))
+    match link_wireguard_profile(profile) {
+        Some(iface) => {
+            run_input(&["wg-quick", "up", &iface], "", "20")?;
+            Ok(format!("WireGuard started from {profile}. The internet probe is reported separately."))
+        }
+        None => {
+            run_input(&["wg-quick", "up", path.to_string_lossy().as_ref()], "", "20")?;
+            Ok(format!("WireGuard started from {profile}. The internet probe is reported separately."))
+        }
+    }
 }
 
 pub fn wireguard_down() -> Result<String, String> {
@@ -618,7 +647,13 @@ pub fn wireguard_down() -> Result<String, String> {
     if !up || iface.is_empty() {
         return Ok("WireGuard is already off.".into());
     }
-    let _ = run_input(&["wg-quick", "down", &iface], "", "20")?;
+    // Make sure the interface config link still exists in /etc/wireguard so
+    // wg-quick down can remove addresses, routes and the interface.
+    let wireguard_dir = std::path::PathBuf::from("/etc/wireguard");
+    if !wireguard_dir.join(format!("{iface}.conf")).is_file() {
+        let _ = link_wireguard_profile(&format!("{iface}.conf"));
+    }
+    run_input(&["wg-quick", "down", &iface], "", "20")?;
     Ok(format!("WireGuard interface {iface} stopped."))
 }
 

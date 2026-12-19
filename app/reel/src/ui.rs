@@ -551,7 +551,7 @@ fn refresh_fmhy_info(weak: &Weak<MainWindow>) {
                     if let Some(ui) = weak.upgrade() {
                         fmhy_status_ui(&ui, &st);
                         ui.set_fmhy_status(
-                            format!("Offline search ready. {} favourites · {} history items · {} custom links.", st.favourites, st.history, st.custom_links).into(),
+                            format!("Offline search ready. {} history items.", st.history).into(),
                         );
                     }
                 });
@@ -976,7 +976,13 @@ fn timer_watch(app: Arc<Mutex<App>>, weak: Weak<MainWindow>) {
                 }
                 if expired {
                     if paused_now {
-                        ui.set_status("Sleep timer: browser paused. Its page is kept.".into());
+                        // Reel was hidden while Firefox was in front. Bring it
+                        // back so the Resume control is visible; the paused
+                        // page stays open in Firefox.
+                        let _ = ui.show();
+                        ui.set_view(5);
+                        let _ = browser::raise_window("reel");
+                        ui.set_status("Sleep timer: Firefox paused. Press Resume to continue. Its page is kept.".into());
                     } else if !film {
                         ui.set_status("Sleep timer finished.".into());
                     }
@@ -1033,56 +1039,13 @@ fn send_osk_key(ui: &MainWindow, app: &Arc<Mutex<App>>, key: &str) {
     } else {
         key.to_string()
     };
-    let is_single = actual.chars().count() == 1;
-    let special = osk_special_char(&actual);
-    // In the booted image xdotool delivers the key to the focused X window
-    // and Slint routes it to the focused TextInput, so the caret position and
-    // password masking stay correct. Without xdotool (dev runs) dispatch the
-    // same key event into Slint instead.
-    let xdo_special = match actual.as_str() {
-        "Backspace" => Some("BackSpace"),
-        "Return" | "Enter" => Some("Return"),
-        "Tab" => Some("Tab"),
-        "Escape" => Some("Escape"),
-        " " => Some("space"),
-        "Up" | "UpArrow" => Some("Up"),
-        "Down" | "DownArrow" => Some("Down"),
-        "Left" | "LeftArrow" => Some("Left"),
-        "Right" | "RightArrow" => Some("Right"),
-        "Home" => Some("Home"),
-        "End" => Some("End"),
-        "PageUp" => Some("Page_Up"),
-        "PageDown" => Some("Page_Down"),
-        _ => None,
-    };
-    let sent = if is_single && !actual.chars().next().map(|c| c.is_control()).unwrap_or(false) {
-        std::process::Command::new("xdotool")
-            .args(["type", "--delay", "8", "--", actual.as_str()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else if let Some(name) = xdo_special {
-        std::process::Command::new("xdotool")
-            .args(["key", "--clearmodifiers", name])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    if sent {
-        return;
-    }
-    let ch = if is_single {
+    // Deliver the key straight to Slint's focused TextInput. This keeps the
+    // caret position, selection and password masking in Slint, and does not
+    // depend on X input focus or on xdotool being present.
+    let ch = if actual.chars().count() == 1 {
         actual.chars().next()
     } else {
-        special
+        osk_special_char(&actual)
     };
     if let Some(ch) = ch {
         let mut buf = [0u8; 4];

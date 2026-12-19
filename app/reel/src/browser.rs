@@ -277,24 +277,18 @@ pub fn status() -> BrowserStatus {
     }
 }
 
-/// Launch or raise the browser window. Firefox is a separate process; Reel
-/// hides its own window while Firefox is in front and stays alive.
-pub fn start_browser(url: Option<&str>) -> Result<Child, String> {
-    let profile = ensure_profile()?;
+/// Spawn one Firefox process on the dedicated profile. The first call starts
+/// the browser; later calls use `--new-tab` and Firefox forwards the request
+/// to the already running instance through the profile lock.
+fn spawn_firefox(profile: &Path, args: &[&str]) -> Result<Child, String> {
     let bin = std::env::var("REEL_BROWSER").unwrap_or_else(|_| "firefox".into());
     let log_path = settings::log_dir();
     let _ = fs::create_dir_all(&log_path);
     let log = fs::OpenOptions::new().create(true).append(true).open(log_path.join("browser.log")).ok();
     let err = log.as_ref().and_then(|l| l.try_clone().ok());
     let mut cmd = Command::new(&bin);
-    cmd.arg("--profile").arg(&profile).arg("--no-remote");
-    if let Some(u) = url {
-        if !u.trim().is_empty() {
-            cmd.arg(u.trim());
-        }
-    } else {
-        cmd.arg("about:home");
-    }
+    // No --no-remote: Firefox must be able to receive new tabs from Reel.
+    cmd.arg("--profile").arg(profile).args(args);
     cmd.env("HOME", settings::state_dir())
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
         .stdin(Stdio::null());
@@ -312,6 +306,23 @@ pub fn start_browser(url: Option<&str>) -> Result<Child, String> {
     // browser process tree without closing pages or discarding tabs.
     cmd.process_group(0);
     cmd.spawn().map_err(|e| format!("cannot start Firefox: {e}"))
+}
+
+/// Launch the browser with the start page or the requested URL.
+pub fn start_browser(url: Option<&str>) -> Result<Child, String> {
+    let profile = ensure_profile()?;
+    let target = url.map(str::trim).filter(|u| !u.is_empty()).unwrap_or("about:home");
+    spawn_firefox(&profile, &[target])
+}
+
+/// Ask the already running Firefox instance to open a URL in a new tab.
+fn forward_url(url: &str) -> Result<(), String> {
+    let profile = ensure_profile()?;
+    let mut child = spawn_firefox(&profile, &["--new-tab", url])?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn run_quiet(args: &[&str]) -> Option<String> {
@@ -377,6 +388,14 @@ impl Browser {
             if self.paused {
                 self.resume();
             }
+            if let Some(target) = url.map(str::trim).filter(|u| !u.is_empty()) {
+                if let Err(e) = forward_url(target) {
+                    let _ = raise_window("firefox");
+                    return Ok(format!("Firefox is already open. Could not send the new link: {e}"));
+                }
+                let _ = raise_window("firefox");
+                return Ok("Firefox opened the link in a new tab.".into());
+            }
             let _ = raise_window("firefox");
             return Ok("Firefox is already open. Brought its window back.".into());
         }
@@ -423,7 +442,23 @@ impl Browser {
 
     pub fn close(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = resume_pid(child.id() as i32);
+            let pid = child.id() as i32;
+            let _ = resume_pid(pid);
+            // Firefox has content and utility children in the same group.
+            unsafe {
+                libc::kill(-pid, libc::SIGTERM);
+            }
+            let _ = child.kill();
+            for _ in 0..20 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    self.paused = false;
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
         }

@@ -72,13 +72,17 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
   value is invalid. Text fields keep a visible focus outline and coloured
   insertion cursor.
 - **Touch-friendly text entry.** Selecting any editable field opens an
-  on-screen keyboard above the bottom edge without covering the field. Keys
-  insert or delete at the caret. Passwords stay masked. `Hide` closes it and a
-  physical keyboard still works. In the image `xdotool` delivers keys to the
-  focused field; developer runs dispatch Slint key events.
-- **Remote helper.** The Remote strip and keyboard give named Back, Select,
-  Enter/Return, Backspace, Close, Tab and Escape actions. Arrow and Tab move
-  focus; no pointer, hover or modifier key is required.
+  on-screen keyboard docked at the lower left, so the right-side panel and most
+  controls stay visible. Keys insert or delete at the caret, `←`/`→` move the
+  caret, and passwords stay masked. `Hide` closes it and a physical keyboard
+  still works. Keys are delivered straight to the focused Slint text field, so
+  no X input focus or extra tool is needed. Fields in the lower-left corner and
+  the left edge of wide inputs can still sit behind the keyboard on a small
+  screen; scroll the panel or tap the visible part.
+- **Remote helper.** The Remote strip and keyboard send named Back, Select,
+  Enter/Return, Backspace, Close, Tab, Escape and arrow keys to the focused
+  field. Back returns Home from the main views and Close hides the strip.
+  Arrow-key focus movement between buttons and links is not implemented yet.
 - **Persistent status bar and honest network facts.** A compact bar outside
   full playback shows network/power/CPU/memory/clock. Click System for separate
   Interface, Address, DHCP/IP, Internet result, Last probe and WireGuard rows.
@@ -88,8 +92,9 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 - **Whole-session sleep timer.** Set it in Settings or from the film screen
   (mpv OSD: `F8` cycles Off/15/30/60/120 minutes, `F9` clears, with a visible
   `Sleep timer: ...` label). When it ends, a film stops and its position is
-  saved; Firefox is paused by process group and keeps its page. Clear or change
-  it and the result is shown at once.
+  saved; Firefox is paused by process group and keeps its page, and Reel comes
+  back to Browser mode so the Resume control is visible. Clear or change it
+  and the result is shown at once.
 - **WireGuard facts, not guesses.** The pane shows the tunnel interface, last
   handshake and whether it is up, beside the separate internet probe. An up
   tunnel is not proof all traffic uses it. A profile on the stick never starts
@@ -110,31 +115,47 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
   gives back/forward/reload/address bar and the uBlock Origin button gives
   per-site off/on, one-page blocking-off retry and a way back. A `Back to Reel`
   bookmark, start page button and `127.0.0.1:38123/return` bridge raise Reel
-  without closing Firefox or losing tabs. Closing Firefox returns to Reel.
+  without closing Firefox or losing tabs. Another link opened from Reel is sent
+  to the running Firefox as a new tab. Closing Firefox stops its whole process
+  group and returns to Reel.
 - **FMHY in the extension store.** The official FMHY catalogue is indexed in
   `image/overlay/usr/share/reel/fmhy/catalogue.json` (16,879 entries, 211
   categories, revision `563c0ab55a6f5d6b3a21f15513c23e4d0c0a749d`). Search
   covers catalogue, library and watch history offline and labels catalogue
   entries separately from things Reel can play. Refresh is explicit and keeps
-  the working copy, favourites, history and custom links on failure. FMHY is a
-  curated catalogue, not proof a site is safe. Magnet/`.torrent` links become a
-  hand-off for confirmation; listing never starts a swarm or download. The
-  catalogue extension never receives browser profiles, passwords, site
-  settings or blocking rules.
+  the working copy on failure; opened catalogue pages are recorded in local
+  search history. Favourites and custom-link storage functions exist in the
+  code but have no screen controls yet. FMHY is a curated catalogue, not proof
+  a site is safe. Magnet/`.torrent` links become a hand-off for confirmation;
+  listing never starts a swarm or download. The catalogue never receives
+  browser profiles, passwords, site settings or blocking rules.
 - **Kept:** portable x86_64/arm64 UEFI boot, read-only media library, native
   mpv playback, watch state, RAM-only torrent streaming and startup
   Compatibility mode.
 
+## Fixes in 0.3.1
+
+- Browser links sent while Firefox is already open now open in a new tab, and
+  closing the browser stops its whole process group.
+- When the sleep timer pauses Firefox, Reel comes back to the Browser view so
+  Resume is visible.
+- WireGuard start and stop use the same interface profile link, so Stop can
+  remove the tunnel.
+- The on-screen keyboard has `←`/`→` caret keys and sits at the lower left so
+  right-side fields stay visible. The clipped extra Store caption was removed.
+- Wording for the Remote strip, FMHY history and extension entries now matches
+  what the build actually does.
+
 Detailed build and test status, including what is not verified: see
 [docs/TESTING.md](docs/TESTING.md). Release files and checksums:
-[docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md).
+[docs/RELEASE-0.3.1.md](docs/RELEASE-0.3.1.md).
 
 ## Quick start
 
 You need a USB stick of 2 GB or more and a UEFI computer.
 
 1. Get an image. Download `reel-x86_64.img` or `reel-aarch64.img` from the
-   [v0.3.0 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.0)
+   [v0.3.1 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.1)
    with `tools/download-images.sh`, or [build it](docs/BUILD.md).
 
    ```sh
