@@ -119,6 +119,32 @@ mkdir -p "$ROOTFS/var/lib/dbus"
 printf 'b7e3f4f0a5c64f43a1f1a1f1a1f1a1f1\n' > "$ROOTFS/var/lib/dbus/machine-id"
 mkdir -p "$ROOTFS/usr/share/reel/extensions" "$ROOTFS/usr/share/reel/mpv"
 
+# -- CA bundle ----------------------------------------------------------------
+# ca-certificates ships the Mozilla roots and its INSTALL script builds the
+# bundle with update-ca-certificates. INSTALL scripts do not run in a rootless
+# unpack, so /etc/ssl/certs/ca-certificates.crt would be missing and every
+# HTTPS client (curl, Reel's internet probe, TMDB, sync) would fail with a
+# certificate verify error. Build the bundle and the per-cert links here.
+if [ -d "$ROOTFS/usr/share/ca-certificates/mozilla" ]; then
+    CERTS=$ROOTFS/etc/ssl/certs
+    mkdir -p "$CERTS"
+    : > "$CERTS/ca-certificates.crt"
+    if [ -f "$ROOTFS/etc/ca-certificates.conf" ]; then
+        sed -e '/^$/d' -e '/^#/d' -e '/^!/d' "$ROOTFS/etc/ca-certificates.conf" > "$WORK/ca-list"
+    else
+        (cd "$ROOTFS/usr/share/ca-certificates" && find mozilla -type f -name '*.crt' | sort) > "$WORK/ca-list"
+    fi
+    while IFS= read -r crt; do
+        cert=$ROOTFS/usr/share/ca-certificates/$crt
+        [ -f "$cert" ] || continue
+        sed -e '$a\' "$cert" >> "$CERTS/ca-certificates.crt"
+        ln -sf "/usr/share/ca-certificates/$crt" "$CERTS/$(basename "$crt" .crt).pem"
+    done < "$WORK/ca-list"
+    rm -f "$WORK/ca-list"
+    chmod 644 "$CERTS/ca-certificates.crt"
+    echo "--> $ARCH: CA bundle: $(grep -c 'BEGIN CERTIFICATE' "$CERTS/ca-certificates.crt") certificates"
+fi
+
 # -- overlay ------------------------------------------------------------------
 (cd "$ROOT/image/overlay" && find . -type f -o -type l) | while IFS= read -r f; do
     if [ -L "$ROOT/image/overlay/$f" ]; then
@@ -191,7 +217,7 @@ fi
 if [ -f "$ROOT/image/overlay/usr/share/reel/fmhy/catalogue.json" ]; then
     ls -l "$ROOTFS/usr/share/reel/fmhy/catalogue.json" >/dev/null
 fi
-printf 'REEL_VERSION=%s\nREEL_ARCH=%s\nREEL_KERNEL=%s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/app/reel/Cargo.toml" | head -1)" "$ARCH" "6.18" > "$ROOTFS/etc/reel-version"
+printf 'REEL_VERSION=%s\nREEL_ARCH=%s\nREEL_KERNEL=%s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)" "$ARCH" "6.18" > "$ROOTFS/etc/reel-version"
 
 # -- strip what a kiosk does not need -----------------------------------------
 rm -rf "$ROOTFS/usr/share/doc" "$ROOTFS/usr/share/man" "$ROOTFS/usr/share/info" \

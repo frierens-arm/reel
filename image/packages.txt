@@ -45,6 +45,7 @@ davfs2
 transmission
 # Storage and tools that the session uses
 curl
+ca-certificates
 xz
 tar
 gzip

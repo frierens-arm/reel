@@ -29,6 +29,11 @@ fi
 # Wait for the kernel and udev to expose the GPU and input devices. A slow
 # USB or MMC device must not make Xorg fail once and count a false failure.
 udevadm settle --timeout=5 2>/dev/null || true
+# A soft rfkill block left by another OS keeps Wi-Fi and Bluetooth off. A
+# hard block from a hardware switch is not touched.
+if command -v rfkill >/dev/null 2>&1; then
+    rfkill unblock wifi bluetooth 2>/dev/null || true
+fi
 i=0
 while [ ! -e /dev/dri/card0 ] && [ $i -lt 20 ]; do
     sleep 0.25
@@ -150,7 +155,7 @@ while :; do
     # the Reel window as soon as it maps.
     (
         i=0
-        while [ "$i" -lt 80 ]; do
+        while [ "$i" -lt 240 ]; do
             win=$(xdotool search --onlyvisible --name '^Reel$' 2>/dev/null | head -n 1)
             if [ -n "$win" ] && xdotool windowfocus "$win" 2>/dev/null; then
                 exit 0
