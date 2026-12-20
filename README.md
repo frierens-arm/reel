@@ -133,6 +133,31 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
   mpv playback, watch state, RAM-only torrent streaming and startup
   Compatibility mode.
 
+## Fixes in 0.3.2
+
+- **Wi-Fi and Bluetooth work again on a VM and on a booted computer.** The
+  image now creates the `dbus` user and group, makes the D-Bus launch helper
+  setuid root, starts the udev service, creates the NetworkManager/BlueZ state
+  folders and keeps the Intel and MediaTek Wi-Fi and Bluetooth firmware. The
+  D-Bus system bus, udev, NetworkManager and BlueZ now start at boot, so the
+  `system_bus_socket` error is gone and Ethernet comes up with DHCP in the VM.
+  Reel also clears a soft rfkill block at boot. Real Wi-Fi scanning/joining
+  and Bluetooth pairing still need a test with a real radio.
+- **A physical keyboard works in the Reel window.** X ran without a window
+  manager, so the Reel window never had input focus and winit dropped every
+  key. The session now focuses the Reel window when it maps, and Reel takes
+  focus back after a film ends. Tap a text field first to focus it; the
+  on-screen keyboard opens and physical keys type into the same field.
+- **HTTPS works in curl and the internet probe.** The image has the
+  `ca-certificates` Mozilla roots, but the bundle at
+  `/etc/ssl/certs/ca-certificates.crt` was not built in the rootless unpack.
+  The build now creates it, so curl and the System panel probe verify HTTPS
+  certificates; the System panel shows `Internet reachable (HTTP 204)` in
+  QEMU.
+- The image records its version in `/etc/reel-version` again.
+- `tools/vm.sh` finds the QEMU VGA ROMs on a host that downloaded the tools
+  without root.
+
 ## Fixes in 0.3.1
 
 - Browser links sent while Firefox is already open now open in a new tab, and
@@ -148,14 +173,14 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 
 Detailed build and test status, including what is not verified: see
 [docs/TESTING.md](docs/TESTING.md). Release files and checksums:
-[docs/RELEASE-0.3.1.md](docs/RELEASE-0.3.1.md).
+[docs/RELEASE-0.3.2.md](docs/RELEASE-0.3.2.md).
 
 ## Quick start
 
 You need a USB stick of 2 GB or more and a UEFI computer.
 
 1. Get an image. Download `reel-x86_64.img` or `reel-aarch64.img` from the
-   [v0.3.1 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.1)
+   [v0.3.2 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.2)
    with `tools/download-images.sh`, or [build it](docs/BUILD.md).
 
    ```sh
@@ -207,16 +232,17 @@ state folder.
 
 | Image | Boots on | Status |
 |---|---|---|
-| `reel-x86_64` | UEFI PCs and laptops, AMD and Intel graphics | Built. Booted to Home in QEMU/OVMF with KVM; Store, Settings, Remote and System opened. Not tested on physical hardware or Compatibility boot in this run. |
-| `reel-aarch64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built and verified; not booted here. Not tested on physical hardware yet. |
+| `reel-x86_64` | UEFI PCs and laptops, AMD and Intel graphics | Built. Booted to Home in QEMU/OVMF with KVM; Ethernet/DHCP, the internet probe, the System panel and physical-key typing tested. Not tested with real Wi-Fi/Bluetooth radios, on macOS/UTM or on physical hardware. |
+| `reel-aarch64` | UEFI arm64 machines: Snapdragon X laptops, ARM Linux laptops, SBCs and servers | Built and verified. Booted to Home in QEMU with AAVMF firmware (TCG). Not tested with radios or on physical hardware yet. |
 | Apple Silicon | A Mac **cannot boot from a USB stick**. Run `reel-aarch64` in a UTM, Parallels or VMware Fusion arm64 VM. | Steps in [docs/VM.md](docs/VM.md). Not tested on a Mac here. |
 
 ![Reel Home on arm64 in QEMU](docs/screenshot-arm-home.png)
 
 The VM has no usable GPU, so both screenshots show the software renderer.
-Hardware decoding, playback, audio and networking still need real-hardware
-tests. The current images are **661 MB (x86_64)** and **819 MB (arm64)**, above
-the 400 MB goal; [docs/TESTING.md](docs/TESTING.md) explains what is in them.
+Hardware decoding, playback, audio, Wi-Fi and Bluetooth still need
+real-hardware tests. The current images are **791 MB (x86_64)** and
+**950 MB (arm64)**, above the 400 MB goal; [docs/TESTING.md](docs/TESTING.md)
+explains what is in them.
 
 ### ARM computers that run Windows (Snapdragon X and similar)
 
@@ -259,8 +285,9 @@ Exact steps: [docs/VM.md](docs/VM.md).
 
 - Image size is above the 400 MB target. The GPU driver stack and firmware are
   kept so normal playback and the AMD fallback work.
-- Boot time is measured only in QEMU. The xz image takes about 40-90 s there;
-  the 8 s laptop target needs a physical test and a faster compressor.
+- Boot time is measured only in QEMU. The xz image reaches Home in about 10–20 s
+  with KVM here; the 8 s laptop target needs a physical test and a faster
+  compressor.
 - No physical x86_64 laptop, ARM board, Snapdragon X machine or Mac was
   available. Those rows in the test matrix are unverified.
 

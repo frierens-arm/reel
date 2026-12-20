@@ -98,6 +98,11 @@ else
     }
     for deb in ./*.deb; do [ -f "$deb" ] && dpkg-deb -x "$deb" "$SYSROOT"; done
     [ -d "$SYSROOT/usr/lib/ipxe/qemu" ] && cp -n "$SYSROOT/usr/lib/ipxe/qemu/"* "$SYSROOT/usr/share/qemu/" 2>/dev/null || true
+    # QEMU gets a single data directory (-L). SeaBIOS ships the VGA ROMs in
+    # share/seabios, so copy them beside the QEMU drivers for the VM test.
+    for f in "$SYSROOT/usr/share/seabios"/vgabios-*.bin "$SYSROOT/usr/share/seabios/bios-256k.bin"; do
+        [ -f "$f" ] && cp -n "$f" "$SYSROOT/usr/share/qemu/" 2>/dev/null || true
+    done
     [ -x "$SYSROOT/usr/bin/cpio" ] && install -m 755 "$SYSROOT/usr/bin/cpio" "$TOOLS/bin/cpio"
     [ -x "$SYSROOT/usr/bin/zstd" ] && install -m 755 "$SYSROOT/usr/bin/zstd" "$TOOLS/bin/zstd"
     [ -d "$SYSROOT/usr/share/qemu" ] && ln -sfn "$SYSROOT/usr/share/qemu" "$TOOLS/share/qemu"

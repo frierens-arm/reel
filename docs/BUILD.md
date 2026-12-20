@@ -86,9 +86,9 @@ the rootless path is the supported one.
 
 | Target | Goal | Measured |
 |---|---|---|
-| Image size | under 400 MB | 661 MB x86_64, 819 MB arm64 — target missed |
-| Cold boot, x86_64 laptop | under 8 s | not measured on hardware; x86_64 QEMU with KVM reached Home in about 15–20 s here |
-| Cold boot, small ARM board | under 15 s | not measured on hardware; the arm64 image was not booted here |
+| Image size | under 400 MB | 791 MB x86_64, 950 MB arm64 — target missed |
+| Cold boot, x86_64 laptop | under 8 s | not measured on hardware; x86_64 QEMU with KVM reached Home in about 11–17 s here |
+| Cold boot, small ARM board | under 15 s | not measured on hardware; the arm64 image reached Home in about 6 minutes under TCG in QEMU |
 
 Use `REEL_SQUASH_COMP=zstd` for a faster, larger image while developing.
 `REEL_JOBS` sets the number of mksquashfs processes.

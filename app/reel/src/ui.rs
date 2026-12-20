@@ -576,6 +576,9 @@ fn show_window(ui: &Weak<MainWindow>, app: Arc<Mutex<App>>) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
             let _ = ui.show();
+            // The window was unmapped while the film played. Take X input
+            // focus again so the physical keyboard keeps working.
+            let _ = browser::raise_window("reel");
             if let Ok(app) = app.lock() {
                 refresh_lists(&app, &ui);
             }

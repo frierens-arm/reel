@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "reel"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "fontique",
  "hmac",
@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "reel-flasher"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",

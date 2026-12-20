@@ -10,7 +10,7 @@
 # output folder (default: ./dist).
 set -eu
 
-VERSION=${REEL_RELEASE:-v0.3.1}
+VERSION=${REEL_RELEASE:-v0.3.2}
 BASE=${REEL_RELEASE_URL:-https://github.com/frierens-arm/reel/releases/download/$VERSION}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DIST=${REEL_DIST_DIR:-$ROOT/dist}

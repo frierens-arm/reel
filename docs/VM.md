@@ -52,6 +52,15 @@ The VM has no hardware video decoder. Reel probes the render node, finds no
 usable VA-API path (or is on ARM where hardware decoding is off), and plays with
 software decoding. That is the same code path as Compatibility mode.
 
+A virtual machine has no Wi-Fi or Bluetooth adapter. The System panel does not
+list Wi-Fi networks and Bluetooth reports `No default controller available`;
+this is the honest state, not an error. Pass a USB adapter through to the VM
+or use real hardware to test Wi-Fi and Bluetooth radios.
+
+To type with the physical keyboard, click the text field in Reel first. The
+field gets focus and the on-screen keyboard opens; physical keys then type into
+the same field. Click the VM window first so the VM has your Mac's keyboard.
+
 ## Apple Silicon Mac
 
 A Mac cannot boot a USB stick. Run the arm64 image in a VM with Apple's
