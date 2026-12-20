@@ -135,19 +135,21 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 
 ## Fixes in 0.3.2
 
-- **Wi-Fi and Bluetooth work again on a VM and on a booted computer.** The
-  image now creates the `dbus` user and group, makes the D-Bus launch helper
-  setuid root, starts the udev service, creates the NetworkManager/BlueZ state
-  folders and keeps the Intel and MediaTek Wi-Fi and Bluetooth firmware. The
+- **Wi-Fi and Bluetooth startup is fixed.** The image now creates the `dbus`
+  user and group, makes the D-Bus launch helper setuid root, starts the udev
+  service, creates the NetworkManager/BlueZ state folders and keeps the
+  Intel, MediaTek and Marvell Avastar Wi-Fi and Bluetooth firmware. The
   D-Bus system bus, udev, NetworkManager and BlueZ now start at boot, so the
-  `system_bus_socket` error is gone and Ethernet comes up with DHCP in the VM.
-  Reel also clears a soft rfkill block at boot. Real Wi-Fi scanning/joining
-  and Bluetooth pairing still need a test with a real radio.
+  `system_bus_socket` and `NetworkManager did not answer` errors are gone and
+  Ethernet comes up with DHCP in the VM. Reel also clears a soft rfkill block
+  at boot. The VM has no radio, so real Wi-Fi scanning/joining and Bluetooth
+  pairing still need a test on hardware with an adapter.
 - **A physical keyboard works in the Reel window.** X ran without a window
   manager, so the Reel window never had input focus and winit dropped every
-  key. The session now focuses the Reel window when it maps, and Reel takes
-  focus back after a film ends. Tap a text field first to focus it; the
-  on-screen keyboard opens and physical keys type into the same field.
+  key. The session now focuses the Reel window when it maps, and Reel retries
+  the focus in the background whenever the window is shown again after a film
+  or Firefox. Tap a text field first to focus it; the on-screen keyboard opens
+  and physical keys type into the same field.
 - **HTTPS works in curl and the internet probe.** The image has the
   `ca-certificates` Mozilla roots, but the bundle at
   `/etc/ssl/certs/ca-certificates.crt` was not built in the rootless unpack.
@@ -240,8 +242,8 @@ state folder.
 
 The VM has no usable GPU, so both screenshots show the software renderer.
 Hardware decoding, playback, audio, Wi-Fi and Bluetooth still need
-real-hardware tests. The current images are **791 MB (x86_64)** and
-**950 MB (arm64)**, above the 400 MB goal; [docs/TESTING.md](docs/TESTING.md)
+real-hardware tests. The current images are **797 MB (x86_64)** and
+**957 MB (arm64)**, above the 400 MB goal; [docs/TESTING.md](docs/TESTING.md)
 explains what is in them.
 
 ### ARM computers that run Windows (Snapdragon X and similar)

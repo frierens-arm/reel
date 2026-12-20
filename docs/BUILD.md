@@ -86,7 +86,7 @@ the rootless path is the supported one.
 
 | Target | Goal | Measured |
 |---|---|---|
-| Image size | under 400 MB | 791 MB x86_64, 950 MB arm64 — target missed |
+| Image size | under 400 MB | 797 MB x86_64, 957 MB arm64 — target missed |
 | Cold boot, x86_64 laptop | under 8 s | not measured on hardware; x86_64 QEMU with KVM reached Home in about 11–17 s here |
 | Cold boot, small ARM board | under 15 s | not measured on hardware; the arm64 image reached Home in about 6 minutes under TCG in QEMU |
 

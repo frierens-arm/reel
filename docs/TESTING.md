@@ -15,7 +15,7 @@ are real limits of that machine.
 | Release build | `cargo build --release` for x86_64, and for aarch64 through `tools/zig-cc.sh`, then `image/build.sh` for both architectures. |
 | Slint UI compile | Passed for both architectures. |
 | Shell syntax | `sh -n` passed for `build.sh`, `image/build.sh`, `image/overlay/usr/local/bin/reel-session`, `tools/bootstrap-tools.sh` and `tools/download-images.sh`. |
-| Image contents | Checked with `unsquashfs -ll` / `-cat` on both final images: `REEL_VERSION=0.3.2`, `/etc/passwd` has `dbus:x:22:22`, `/etc/group` has `bluetooth`, `/usr/libexec/dbus-daemon-launch-helper` is mode 4755, runit links `/etc/runit/runsvdir/default/{dbus,udevd,bluetoothd,NetworkManager}` exist, `etc/udev/rules.d/60-reel-input.rules` and `/usr/local/bin/reel-session` are present, firmware is kept at `usr/lib/firmware/intel/iwlwifi/...` and `usr/lib/firmware/mediatek/...`, and `/etc/ssl/certs/ca-certificates.crt` holds 113 certificates. |
+| Image contents | Checked with `unsquashfs -ll` / `-cat` on both final images: `REEL_VERSION=0.3.2`, `/etc/passwd` has `dbus:x:22:22`, `/etc/group` has `bluetooth`, `/usr/libexec/dbus-daemon-launch-helper` is mode 4755, runit links `/etc/runit/runsvdir/default/{dbus,udevd,bluetoothd,NetworkManager}` exist, `etc/udev/rules.d/60-reel-input.rules` and `/usr/local/bin/reel-session` are present, and the client firmware families are kept: `intel/iwlwifi` (194 files), `intel/ibt-*` (48 files), `mediatek` (48 files), `mrvl` (Avastar client files kept, Prestera switch firmware and cpt0* dropped) and `brcm` (118 files). `/etc/ssl/certs/ca-certificates.crt` holds 113 certificates and the build fails if it or a client firmware family is missing. |
 | Image structure | GPT, EFI System Partition, `BOOTX64.EFI` / `BOOTAA64.EFI`, boot menu entries, kernel, initramfs, squashfs and FAT state folder present. |
 | Image checksums | `sha256sum -c` passed for both `.sha256` files; `SHA256SUMS` was made from the final files. |
 
@@ -78,8 +78,8 @@ are real limits of that machine.
 - **x86_64 (final `reel-x86_64.img`):** booted in QEMU/OVMF with KVM. The
   serial log reached `reel: display 1280x800, starting player` about 11–13 s
   after QEMU start, and Home was on screen a few seconds later. The boot screen
-  showed `v0.3.2 · x86_64` and `[ ok ] reel 0.3.2 · live system`. A clean
-  reboot showed the same boot screen. The System panel showed `eth0
+  showed `v0.3.2 · x86_64` and `[ ok ] reel 0.3.2 · live system`. The System
+  panel showed `eth0
   (Ethernet) · connected`, `10.0.2.15/24`,
   `DHCP (automatic) · gateway 10.0.2.2 · DNS 10.0.2.3`, `Wi-Fi` toggle on,
   `Internet reachable (HTTP 204)` and, after pressing the Bluetooth toggle,

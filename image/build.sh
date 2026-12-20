@@ -142,7 +142,12 @@ if [ -d "$ROOTFS/usr/share/ca-certificates/mozilla" ]; then
     done < "$WORK/ca-list"
     rm -f "$WORK/ca-list"
     chmod 644 "$CERTS/ca-certificates.crt"
-    echo "--> $ARCH: CA bundle: $(grep -c 'BEGIN CERTIFICATE' "$CERTS/ca-certificates.crt") certificates"
+    CA_COUNT=$(grep -c 'BEGIN CERTIFICATE' "$CERTS/ca-certificates.crt" || true)
+    [ "${CA_COUNT:-0}" -gt 0 ] || { echo "ERROR: CA bundle is empty in $CERTS/ca-certificates.crt" >&2; exit 1; }
+    echo "--> $ARCH: CA bundle: $CA_COUNT certificates"
+else
+    echo "ERROR: ca-certificates Mozilla roots are missing from $ROOTFS" >&2
+    exit 1
 fi
 
 # -- overlay ------------------------------------------------------------------
@@ -230,17 +235,23 @@ find "$ROOTFS/usr/lib" -name '*.a' -delete 2>/dev/null || true
 find "$ROOTFS/usr/share" -name '*.pyc' -delete 2>/dev/null || true
 mkdir -p "$ROOTFS/usr/share/locale"
 
-# Firmware: keep what a laptop can meet. Server NIC, NVIDIA and Marvell
+# Firmware: keep what a laptop can meet. Server NIC, NVIDIA and switch
 # firmware alone is hundreds of megabytes and cannot be used by Reel.
 # Keep intel/ and mediatek/: they hold the Intel Wi-Fi (intel/iwlwifi) and
 # Bluetooth (intel/ibt-*) firmware and the MediaTek Wi-Fi/Bluetooth firmware
 # that laptops need. Intel GPU firmware is in i915/ and xe/, not intel/.
+# Keep mrvl/: it holds the Marvell Avastar Wi-Fi/Bluetooth firmware used by
+# mwifiex and btmrvl (Surface and other laptops); only the Prestera switch
+# firmware is dropped.
 FW=$ROOTFS/usr/lib/firmware
-for d in nvidia mellanox mrvl qed liquidio netronome asihpi dpaa2 fsl \
+for d in nvidia mellanox qed liquidio netronome asihpi dpaa2 fsl \
          cxgb4 bnx2x s5p-mfc tehuti netxen myri10ge tigon sxgbe smsc \
          emulex vxge; do
     rm -rf "$FW/$d"
 done
+if [ -d "$FW/mrvl" ]; then
+    rm -rf "$FW/mrvl/prestera" "$FW/mrvl"/cpt0*
+fi
 # Intel: keep Wi-Fi (iwlwifi/) and Bluetooth (ibt-*); drop audio DSP, camera,
 # QAT and other Intel firmware the player does not use.
 if [ -d "$FW/intel" ]; then
@@ -251,6 +262,12 @@ fi
 if [ -d "$FW/mediatek" ]; then
     find "$FW/mediatek" -mindepth 1 -maxdepth 1 -type d ! -name mt7925 ! -name mt7927 -exec rm -rf {} + 2>/dev/null || true
 fi
+# A silent prune or a package rename would bring back the Wi-Fi/Bluetooth
+# failure on real hardware. Stop the build if a client firmware family is gone.
+for fw in intel/iwlwifi mediatek mrvl brcm; do
+    [ -d "$FW/$fw" ] || { echo "ERROR: firmware $fw is missing from $FW" >&2; exit 1; }
+done
+find "$FW/intel" -maxdepth 1 -name 'ibt-*' | grep -q . || { echo "ERROR: Intel Bluetooth firmware intel/ibt-* is missing" >&2; exit 1; }
 rm -f "$ROOTFS"/usr/lib/libz3.so* "$ROOTFS"/usr/lib/libpython3*.so*
 rm -rf "$ROOTFS/usr/share/icu"
 # One font family; the UI and subtitles use it.

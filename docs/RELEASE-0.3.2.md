@@ -51,14 +51,17 @@ own key.
   answer`; Ethernet comes up with DHCP and the Wi-Fi device and connect path
   runs through NetworkManager and wpa_supplicant.
 - **Wi-Fi and Bluetooth firmware kept.** The image keeps the Intel
-  (`iwlwifi`, `ibt*`) and MediaTek (MT7921/MT7922/MT7925/MT7927) firmware
-  together with the top-level Wi-Fi firmware, and the kernel modules are in
-  the rootfs. Reel also clears a soft rfkill block at boot.
+  (`iwlwifi`, `ibt*`), MediaTek (MT7921/MT7922/MT7925/MT7927), Marvell Avastar
+  (`mrvl`, used by `mwifiex`/`btmrvl`) and Broadcom firmware together with the
+  top-level Wi-Fi firmware; only switch and server NIC firmware is dropped.
+  The build stops if a client firmware family or the CA bundle is missing.
+  Reel also clears a soft rfkill block at boot.
 - **A physical keyboard works in the Reel window.** X ran without a window
   manager, so the Reel window never got input focus and winit dropped every
-  key. The session now focuses the Reel window when it maps, and Reel takes
-  focus back after a film ends. Tap a text field to focus it; the on-screen
-  keyboard opens and physical keys type into the same field.
+  key. The session now focuses the Reel window when it maps, and Reel retries
+  the focus in the background whenever the window is shown again after a film
+  or Firefox. Tap a text field to focus it; the on-screen keyboard opens and
+  physical keys type into the same field.
 - **HTTPS certificates are installed.** The image has the `ca-certificates`
   Mozilla roots, but the package INSTALL script does not run in a rootless
   unpack, so `/etc/ssl/certs/ca-certificates.crt` was missing. curl and other
@@ -88,7 +91,7 @@ own key.
 
 ## Build files and checksums
 
-- `reel-x86_64.img` is 791 MB; `reel-aarch64.img` is 950 MB.
+- `reel-x86_64.img` is 797 MB; `reel-aarch64.img` is 957 MB.
 - SHA-256 checksums are attached as `reel-x86_64.img.sha256`,
   `reel-aarch64.img.sha256` and `SHA256SUMS`, and committed in the repository
   at `release/v0.3.2/SHA256SUMS`.

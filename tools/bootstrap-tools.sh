@@ -93,10 +93,17 @@ else
     packages="squashfs-tools mtools fdisk dosfstools qemu-system-x86 qemu-system-arm qemu-efi-aarch64 ovmf seabios ipxe-qemu cpio zstd systemd-boot-efi"
     # qemu needs its runtime libraries; ask apt for the dependency set.
     deps=$($APT -s -y install qemu-system-x86 qemu-system-arm qemu-efi-aarch64 squashfs-tools 2>/dev/null | awk '/^Inst /{print $2}' | sort -u | tr '\n' ' ')
-    $APT -y download $packages $deps >/dev/null 2>&1 || {
-        $APT -y download $packages >/dev/null 2>&1 || { echo "cannot download build tools" >&2; exit 1; }
-    }
-    for deb in ./*.deb; do [ -f "$deb" ] && dpkg-deb -x "$deb" "$SYSROOT"; done
+    # Download into $TOOLS/debs, not the caller's folder; apt-get download and
+    # the unpack loop both use the current directory.
+    (
+        cd "$TOOLS/debs" || exit 1
+        $APT -y download $packages $deps >/dev/null 2>&1 ||
+            $APT -y download $packages >/dev/null 2>&1
+    ) || { echo "cannot download build tools" >&2; exit 1; }
+    for deb in "$TOOLS/debs"/*.deb; do
+        if [ -f "$deb" ]; then dpkg-deb -x "$deb" "$SYSROOT"; fi
+    done
+    rm -f "$TOOLS/debs"/*.deb
     [ -d "$SYSROOT/usr/lib/ipxe/qemu" ] && cp -n "$SYSROOT/usr/lib/ipxe/qemu/"* "$SYSROOT/usr/share/qemu/" 2>/dev/null || true
     # QEMU gets a single data directory (-L). SeaBIOS ships the VGA ROMs in
     # share/seabios, so copy them beside the QEMU drivers for the VM test.

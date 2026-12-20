@@ -578,7 +578,7 @@ fn show_window(ui: &Weak<MainWindow>, app: Arc<Mutex<App>>) {
             let _ = ui.show();
             // The window was unmapped while the film played. Take X input
             // focus again so the physical keyboard keeps working.
-            let _ = browser::raise_window("reel");
+            browser::focus_reel();
             if let Ok(app) = app.lock() {
                 refresh_lists(&app, &ui);
             }
@@ -974,7 +974,7 @@ fn timer_watch(app: Arc<Mutex<App>>, weak: Weak<MainWindow>) {
                 if browser_closed {
                     let _ = ui.show();
                     ui.set_view(0);
-                    let _ = browser::raise_window("reel");
+                    browser::focus_reel();
                     ui.set_status("Firefox closed. Back in Reel.".into());
                 }
                 if expired {
@@ -984,7 +984,7 @@ fn timer_watch(app: Arc<Mutex<App>>, weak: Weak<MainWindow>) {
                         // page stays open in Firefox.
                         let _ = ui.show();
                         ui.set_view(5);
-                        let _ = browser::raise_window("reel");
+                        browser::focus_reel();
                         ui.set_status("Sleep timer: Firefox paused. Press Resume to continue. Its page is kept.".into());
                     } else if !film {
                         ui.set_status("Sleep timer finished.".into());
@@ -1918,7 +1918,7 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
                 if let Some(ui) = weak.upgrade() {
                     let _ = ui.show();
                     ui.set_view(0);
-                    let _ = browser::raise_window("reel");
+                    browser::focus_reel();
                 }
             });
         });

@@ -350,6 +350,31 @@ pub fn raise_window(class: &str) -> bool {
     raised
 }
 
+/// Give the Reel window X input focus, retrying until it is viewable.
+/// With no window manager on the live image, winit drops physical key events
+/// until the window gets an X FocusIn. After the window maps, after a film
+/// ends or after Firefox closes, it can take a moment to be viewable, so a
+/// single xdotool search can miss it. Retry in the background and wait for
+/// the same window title the session script focuses at startup.
+pub fn focus_reel() {
+    let _ = std::thread::Builder::new().name("focus-reel".into()).spawn(|| {
+        for _ in 0..50 {
+            if let Some(ids) = run_quiet(&["xdotool", "search", "--onlyvisible", "--name", "^Reel$"]) {
+                let mut found = false;
+                for id in ids.split_whitespace() {
+                    let _ = run_quiet(&["xdotool", "windowraise", id]);
+                    let _ = run_quiet(&["xdotool", "windowfocus", "--sync", id]);
+                    found = true;
+                }
+                if found {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+}
+
 pub fn pause_pid(pid: i32) -> bool {
     unsafe { libc::kill(-pid, libc::SIGSTOP) == 0 || libc::kill(pid, libc::SIGSTOP) == 0 }
 }
