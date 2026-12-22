@@ -576,8 +576,9 @@ fn show_window(ui: &Weak<MainWindow>, app: Arc<Mutex<App>>) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
             let _ = ui.show();
-            // The window was unmapped while the film played. Take X input
-            // focus again so the physical keyboard keeps working.
+            // The film window is gone. Raise Reel above Firefox (if the film
+            // was started from the browser) and take X input focus again so
+            // the physical keyboard keeps working.
             browser::focus_reel();
             if let Ok(app) = app.lock() {
                 refresh_lists(&app, &ui);
@@ -664,12 +665,10 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
         guard.session.expired.store(false, Ordering::Release);
         guard.session.film_active.store(true, Ordering::Release);
     }
-    let ui_hide = ui.clone();
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Some(ui) = ui_hide.upgrade() {
-            let _ = ui.hide();
-        }
-    });
+    // mpv maps its own borderless window at +0+0 above Reel. Do not hide the
+    // Reel window: it holds the last Slint event-loop keepalive, and hiding
+    // the only window ends the event loop. The player would exit with code 0
+    // and the session supervisor would tear down X and restart Reel.
 
     thread::spawn(move || {
         let mut player = match Player::start(&options) {
@@ -682,6 +681,9 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
         };
         let path_text = path.display().to_string();
         player.load(&path_text, options.start_secs);
+        // mpv owns the screen now. Give its window X input focus so the
+        // physical keyboard reaches the player (q, Esc, arrows, F8/F9).
+        browser::focus_mpv();
         show_status(&ui, if soft { "Playing with software decoding." } else { "Playing." });
 
         // Enrich once. Failure is quiet: the local title still plays.
@@ -892,25 +894,10 @@ fn normalize_browser_url(input: &str) -> Option<String> {
     Some(format!("https://duckduckgo.com/?q={encoded}"))
 }
 
-fn hide_reel_soon(weak: Weak<MainWindow>, delay_ms: u64, raise_browser: bool) {
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(delay_ms));
-        if raise_browser {
-            browser::raise_window("firefox");
-        }
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = weak.upgrade() {
-                let _ = ui.hide();
-            }
-        });
-    });
-}
-
 fn open_browser_request(app: Arc<Mutex<App>>, weak: Weak<MainWindow>, url: Option<String>, history_id: Option<String>) {
     if let Some(id) = history_id {
         let _ = fmhy::record_history(&id);
     }
-    let was_running = app.lock().map(|mut g| g.browser.running()).unwrap_or(false);
     let result = {
         let mut guard = match app.lock() {
             Ok(g) => g,
@@ -930,7 +917,8 @@ fn open_browser_request(app: Arc<Mutex<App>>, weak: Weak<MainWindow>, url: Optio
                     }
                 }
             });
-            hide_reel_soon(weak, if was_running { 120 } else { 1400 }, true);
+            // Browser::open raises Firefox above Reel. Reel stays mapped: hide()
+            // would drop the last Slint keepalive and end the event loop.
         }
         Err(e) => {
             show_status(&weak, format!("Browser: {e}"));
@@ -979,9 +967,9 @@ fn timer_watch(app: Arc<Mutex<App>>, weak: Weak<MainWindow>) {
                 }
                 if expired {
                     if paused_now {
-                        // Reel was hidden while Firefox was in front. Bring it
-                        // back so the Resume control is visible; the paused
-                        // page stays open in Firefox.
+                        // Reel was behind Firefox. Bring it back to the front
+                        // so the Resume control is visible; the paused page
+                        // stays open in Firefox.
                         let _ = ui.show();
                         ui.set_view(5);
                         browser::focus_reel();
@@ -1648,7 +1636,7 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
                             ui.set_browser_paused(g.browser.is_paused());
                         }
                     }
-                    hide_reel_soon(weak.clone(), 120, true);
+                    // Browser::open already raised Firefox above Reel.
                 }
                 Err(e) => show_status(&weak, format!("Browser: {e}")),
             }

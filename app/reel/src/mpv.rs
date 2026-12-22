@@ -65,8 +65,14 @@ pub struct Player {
 
 impl Player {
     pub fn start(options: &VideoOptions) -> Result<Player, String> {
-        let dir = crate::settings::ensure_state_dir().map_err(|e| e.to_string())?;
-        let socket = dir.join(format!("mpv-{}.sock", std::process::id()));
+        // The IPC socket needs a filesystem that can create Unix sockets. The
+        // live state partition is FAT, which cannot, so use the session runtime
+        // directory (tmpfs) and fall back to the temp directory.
+        let socket_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let socket = socket_dir.join(format!("mpv-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
 
         let mut cmd = Command::new("mpv");
@@ -75,9 +81,10 @@ impl Player {
             .arg("--force-window=yes")
             .arg("--terminal=no")
             .arg("--really-quiet")
-            .arg("--no-input-default-bindings=no")
-            .arg("--input-ipc-server")
-            .arg(&socket)
+            // mpv 0.42 takes --input-ipc-server=PATH in one argument and
+            // rejects "--no-input-default-bindings=no" as a fatal option.
+            .arg("--input-default-bindings=yes")
+            .arg(format!("--input-ipc-server={}", socket.display()))
             .arg("--osd-level=1")
             .arg("--osc=yes")
             .arg("--save-position-on-quit=no")
@@ -134,6 +141,17 @@ impl Player {
         let sock = wait_for_socket(&socket, Duration::from_secs(5))?;
         let reader_stream = sock.try_clone().map_err(|e| e.to_string())?;
         *stream.lock().unwrap() = Some(sock);
+        // mpv sends property-change events only for observed properties.
+        for (id, name) in [
+            (1, "time-pos"),
+            (2, "duration"),
+            (3, "pause"),
+            (4, "media-title"),
+            (5, "eof-reached"),
+            (6, "chapter-list"),
+        ] {
+            player.command(json!(["observe_property", id, name]));
+        }
         let pb = playback.clone();
         let stop_reader = stop.clone();
         thread::spawn(move || read_events(reader_stream, pb, stop_reader));
@@ -147,8 +165,8 @@ impl Player {
     pub fn command(&self, value: Value) {
         if let Ok(mut guard) = self.stream.lock() {
             if let Some(stream) = guard.as_mut() {
-                let mut line = value.to_string();
-                line.push('\n');
+                // mpv's JSON IPC takes commands as {"command": [...]} objects.
+                let line = command_line(&value);
                 let _ = stream.write_all(line.as_bytes());
                 let _ = stream.flush();
             }
@@ -156,8 +174,12 @@ impl Player {
     }
 
     pub fn load(&self, path: &str, start: f64) {
-        let opts = if start > 1.0 { format!("start={start:.0}") } else { String::new() };
-        self.command(json!(["loadfile", path, "replace", opts]));
+        // mpv 0.42 rejects an empty options argument in loadfile.
+        if start > 1.0 {
+            self.command(json!(["loadfile", path, "replace", format!("start={start:.0}")]));
+        } else {
+            self.command(json!(["loadfile", path, "replace"]));
+        }
         if let Ok(mut p) = self.playback.lock() {
             p.active = true;
             p.path = path.into();
@@ -246,37 +268,63 @@ fn read_events(stream: UnixStream, playback: Arc<Mutex<Playback>>, stop: Arc<Ato
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if value.get("event").and_then(|e| e.as_str()) != Some("property-change") {
-            continue;
+        if let Ok(mut p) = playback.lock() {
+            apply_event(&value, &mut p);
         }
-        let Some(name) = value.get("name").and_then(|n| n.as_str()) else {
-            continue;
-        };
-        let data = value.get("data").cloned().unwrap_or(Value::Null);
-        let mut p = playback.lock().unwrap();
-        match name {
-            "time-pos" => p.position = data.as_f64().unwrap_or(0.0),
-            "duration" => p.duration = data.as_f64().unwrap_or(0.0),
-            "pause" => p.paused = data.as_bool().unwrap_or(false),
-            "media-title" => p.title = data.as_str().unwrap_or_default().to_string(),
-            "eof-reached" => p.eof = data.as_bool().unwrap_or(false),
-            "chapter-list" => {
-                p.chapters = data
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .map(|c| {
-                                (
-                                    c.get("time").and_then(|t| t.as_f64()).unwrap_or(0.0),
-                                    c.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+    }
+}
+
+fn command_line(command: &Value) -> String {
+    let mut line = json!({ "command": command }).to_string();
+    line.push('\n');
+    line
+}
+
+/// Apply one mpv JSON IPC event to the shared playback state.
+fn apply_event(value: &Value, p: &mut Playback) {
+    let event = value.get("event").and_then(|e| e.as_str()).unwrap_or("");
+    if event == "end-file" {
+        // After eof-reached turns true, mpv unloads the file and sends
+        // eof-reached with no data, which would clear the flag before the
+        // playback loop sees it. The end-file event is the reliable signal.
+        if value.get("reason").and_then(|r| r.as_str()) == Some("eof") {
+            p.eof = true;
+        }
+        return;
+    }
+    if event != "property-change" {
+        return;
+    }
+    let Some(name) = value.get("name").and_then(|n| n.as_str()) else {
+        return;
+    };
+    let data = value.get("data").cloned().unwrap_or(Value::Null);
+    match name {
+        "time-pos" => p.position = data.as_f64().unwrap_or(0.0),
+        "duration" => p.duration = data.as_f64().unwrap_or(0.0),
+        "pause" => p.paused = data.as_bool().unwrap_or(false),
+        "media-title" => p.title = data.as_str().unwrap_or_default().to_string(),
+        "eof-reached" => {
+            if let Some(v) = data.as_bool() {
+                p.eof = v;
             }
-            _ => {}
         }
+        "chapter-list" => {
+            p.chapters = data
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|c| {
+                            (
+                                c.get("time").and_then(|t| t.as_f64()).unwrap_or(0.0),
+                                c.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        _ => {}
     }
 }
 
@@ -335,5 +383,35 @@ mod tests {
         let text = r#"{"results":[{"interval":{"start_time":5.0,"end_time":95.0}},{"interval":{"start_time":1330.0,"end_time":1420.0}}]}"#;
         assert_eq!(parse_aniskip(text), vec![(5.0, 95.0), (1330.0, 1420.0)]);
         assert!(parse_aniskip("nope").is_empty());
+    }
+
+    #[test]
+    fn builds_json_ipc_command_envelope() {
+        let line = command_line(&json!(["loadfile", "/media/Test Film.avi", "replace"]));
+        assert!(line.ends_with('\n'));
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed["command"][0], "loadfile");
+        assert_eq!(parsed["command"][1], "/media/Test Film.avi");
+        assert_eq!(parsed["command"][2], "replace");
+    }
+
+    #[test]
+    fn applies_property_and_end_file_events() {
+        let mut p = Playback::default();
+        apply_event(&json!({"event":"property-change","name":"duration","data":16.0}), &mut p);
+        apply_event(&json!({"event":"property-change","name":"time-pos","data":4.5}), &mut p);
+        apply_event(&json!({"event":"property-change","name":"media-title","data":"Film"}), &mut p);
+        assert_eq!(p.duration, 16.0);
+        assert_eq!(p.position, 4.5);
+        assert_eq!(p.title, "Film");
+        apply_event(&json!({"event":"property-change","name":"eof-reached","data":true}), &mut p);
+        // mpv sends eof-reached with no data when it unloads the file.
+        apply_event(&json!({"event":"property-change","name":"eof-reached"}), &mut p);
+        assert!(p.eof);
+        let mut fresh = Playback::default();
+        apply_event(&json!({"event":"end-file","reason":"quit"}), &mut fresh);
+        assert!(!fresh.eof);
+        apply_event(&json!({"event":"end-file","reason":"eof"}), &mut fresh);
+        assert!(fresh.eof);
     }
 }

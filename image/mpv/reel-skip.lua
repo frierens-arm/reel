@@ -17,8 +17,8 @@ mp.add_periodic_timer(0.5, function()
         return
     end
     for i, skip in ipairs(skips) do
-        if not done[i] and pos >= skip.start and pos < skip.end - 1 then
-            mp.commandv("seek", skip.end, "absolute")
+        if not done[i] and pos >= skip.start and pos < skip["end"] - 1 then
+            mp.commandv("seek", skip["end"], "absolute")
             done[i] = true
             mp.osd_message("Skipped intro/outro", 1)
         end

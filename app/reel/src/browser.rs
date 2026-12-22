@@ -308,10 +308,11 @@ fn spawn_firefox(profile: &Path, args: &[&str]) -> Result<Child, String> {
     cmd.spawn().map_err(|e| format!("cannot start Firefox: {e}"))
 }
 
-/// Launch the browser with the start page or the requested URL.
+/// Launch the browser with the local Reel start page or the requested URL.
 pub fn start_browser(url: Option<&str>) -> Result<Child, String> {
     let profile = ensure_profile()?;
-    let target = url.map(str::trim).filter(|u| !u.is_empty()).unwrap_or("about:home");
+    let home = format!("file://{}", home_page_path().display());
+    let target = url.map(str::trim).filter(|u| !u.is_empty()).unwrap_or(&home);
     spawn_firefox(&profile, &[target])
 }
 
@@ -334,20 +335,44 @@ fn run_quiet(args: &[&str]) -> Option<String> {
     }
 }
 
-/// Raise a visible X11 window by WM_CLASS using xdotool. With no window
-/// manager on the live image, XRaiseWindow is the reliable operation.
-pub fn raise_window(class: &str) -> bool {
-    let Some(ids) = run_quiet(&["xdotool", "search", "--onlyvisible", "--class", class]) else {
-        return false;
-    };
-    let mut raised = false;
-    for id in ids.split_whitespace() {
-        if run_quiet(&["xdotool", "windowraise", id]).is_some() {
-            raised = true;
+/// Raise Firefox above Reel, fit its window to the display, and give it X
+/// input focus. Firefox creates its main window a moment after start, so a
+/// single early search can miss it. Retry in the background for up to 30
+/// seconds. With no window manager on the live image, XRaiseWindow,
+/// XConfigureWindow and XSetInputFocus are the reliable operations.
+pub fn focus_browser() {
+    let _ = std::thread::Builder::new().name("focus-browser".into()).spawn(|| {
+        let screen = run_quiet(&["xdotool", "getdisplaygeometry"]).and_then(|out| {
+            let mut parts = out.split_whitespace();
+            let w = parts.next()?.parse::<u32>().ok()?;
+            let h = parts.next()?.parse::<u32>().ok()?;
+            (w > 0 && h > 0).then_some((w, h))
+        });
+        for _ in 0..300 {
+            let Some(ids) = run_quiet(&["xdotool", "search", "--onlyvisible", "--class", "firefox"]) else {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            };
+            let mut found = false;
+            for id in ids.split_whitespace() {
+                if run_quiet(&["xdotool", "windowraise", id]).is_none() {
+                    continue;
+                }
+                found = true;
+                if let Some((w, h)) = screen {
+                    let w = w.to_string();
+                    let h = h.to_string();
+                    let _ = run_quiet(&["xdotool", "windowsize", id, &w, &h]);
+                    let _ = run_quiet(&["xdotool", "windowmove", id, "0", "0"]);
+                }
+                let _ = run_quiet(&["xdotool", "windowfocus", "--sync", id]);
+            }
+            if found {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let _ = run_quiet(&["xdotool", "windowfocus", "--sync", id]);
-    }
-    raised
+    });
 }
 
 /// Give the Reel window X input focus, retrying until it is viewable.
@@ -360,6 +385,29 @@ pub fn focus_reel() {
     let _ = std::thread::Builder::new().name("focus-reel".into()).spawn(|| {
         for _ in 0..50 {
             if let Some(ids) = run_quiet(&["xdotool", "search", "--onlyvisible", "--name", "^Reel$"]) {
+                let mut found = false;
+                for id in ids.split_whitespace() {
+                    let _ = run_quiet(&["xdotool", "windowraise", id]);
+                    let _ = run_quiet(&["xdotool", "windowfocus", "--sync", id]);
+                    found = true;
+                }
+                if found {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+}
+
+/// Raise the mpv film window and give it X input focus so the physical
+/// keyboard controls (q, Esc, arrows, F8/F9) reach the player. With no window
+/// manager a new window does not get focus by itself, and Reel stays mapped
+/// behind it. mpv creates its window a moment after start, so retry.
+pub fn focus_mpv() {
+    let _ = std::thread::Builder::new().name("focus-mpv".into()).spawn(|| {
+        for _ in 0..100 {
+            if let Some(ids) = run_quiet(&["xdotool", "search", "--onlyvisible", "--class", "mpv"]) {
                 let mut found = false;
                 for id in ids.split_whitespace() {
                     let _ = run_quiet(&["xdotool", "windowraise", id]);
@@ -415,17 +463,18 @@ impl Browser {
             }
             if let Some(target) = url.map(str::trim).filter(|u| !u.is_empty()) {
                 if let Err(e) = forward_url(target) {
-                    let _ = raise_window("firefox");
+                    focus_browser();
                     return Ok(format!("Firefox is already open. Could not send the new link: {e}"));
                 }
-                let _ = raise_window("firefox");
+                focus_browser();
                 return Ok("Firefox opened the link in a new tab.".into());
             }
-            let _ = raise_window("firefox");
+            focus_browser();
             return Ok("Firefox is already open. Brought its window back.".into());
         }
         match start_browser(url) {
             Ok(child) => {
+                focus_browser();
                 let msg = format!("Firefox opened with uBlock Origin {UBLOCK_VERSION} and FMHY start page.");
                 self.child = Some(child);
                 self.paused = false;

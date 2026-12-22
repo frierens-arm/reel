@@ -133,6 +133,37 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
   mpv playback, watch state, RAM-only torrent streaming and startup
   Compatibility mode.
 
+## Fixes in 0.3.3
+
+- **The browser launches and no longer restarts the session.** Reel hid its
+  own window before opening Firefox. The only Slint window holds the event
+  loop keepalive, so hiding it made the Reel player exit with code 0; the
+  session then stopped X, Firefox closed with it, and Reel started again.
+  Starting a film did the same. Reel now keeps its window mapped and raises
+  Firefox above it at full display size with X input focus. In QEMU, Firefox
+  opened full screen with the uBlock Origin button and the Reel start page;
+  typing in the address bar and loading `example.com` worked; the Back to
+  Reel bridge raised Reel, Raise Firefox raised Firefox again, and closing
+  Firefox returned to Reel.
+- **Firefox opens the local Reel start page.** The launch path passed
+  `about:home`, which shows Firefox's own New Tab. It now opens
+  `file:///usr/share/reel/browser/home.html` (FMHY links, DuckDuckGo search
+  and Back to Reel).
+- **Film playback starts and ends.** mpv 0.42 rejected the old control
+  options: `--input-ipc-server PATH` needs one `--input-ipc-server=PATH`
+  argument, `--no-input-default-bindings=no` is a fatal option, JSON IPC
+  commands need the `{"command": [...]}` object, and `loadfile` rejects an
+  empty options argument. Reel also did not observe mpv properties, the skip
+  script used the reserved word `end` as a field name, and the control socket
+  was placed on the FAT stick where Unix sockets cannot be created. The socket
+  now lives in `/run/reel` (tmpfs), and the end-of-file event ends playback and
+  returns to Reel. The mpv window now takes X input focus when a film starts,
+  so `q`, `Esc`, arrows and `F8`/`F9` reach the player. In QEMU a generated
+  16 s test clip started, played, ended and `Stopped. Watch state saved on the
+  stick.` appeared; `q` also stopped it early and returned to Reel. The test
+  clip was audio-only; real video decoding and audio output hardware were not
+  tested.
+
 ## Fixes in 0.3.2
 
 - **Wi-Fi and Bluetooth startup is fixed.** The image now creates the `dbus`
@@ -175,14 +206,14 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 
 Detailed build and test status, including what is not verified: see
 [docs/TESTING.md](docs/TESTING.md). Release files and checksums:
-[docs/RELEASE-0.3.2.md](docs/RELEASE-0.3.2.md).
+[docs/RELEASE-0.3.3.md](docs/RELEASE-0.3.3.md).
 
 ## Quick start
 
 You need a USB stick of 2 GB or more and a UEFI computer.
 
 1. Get an image. Download `reel-x86_64.img` or `reel-aarch64.img` from the
-   [v0.3.2 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.2)
+   [v0.3.3 release](https://github.com/frierens-arm/reel/releases/tag/v0.3.3)
    with `tools/download-images.sh`, or [build it](docs/BUILD.md).
 
    ```sh
