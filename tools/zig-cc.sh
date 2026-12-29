@@ -22,15 +22,17 @@ if [ ! -x "$ZIG" ]; then
 fi
 cat > "$TOOLS/bin/aarch64-linux-gnu-cc" <<EOF
 #!/bin/sh
-# rustc passes this GNU ld option for aarch64. Zig's lld rejects it and the
-# erratum workaround is not needed for a general-purpose image, so drop it.
+# rustc asks GCC for the Cortex-A53 erratum 843419 workaround on aarch64.
+# Older stable passes -Wl,--fix-cortex-a53-843419; stable 1.101 passes
+# -mfix-cortex-a53-843419. Zig's clang rejects both, and the workaround is
+# not needed for a general-purpose image, so drop them.
 n=\$#
 i=0
 while [ \$i -lt \$n ]; do
     a=\$1
     shift
     case "\$a" in
-        -Wl,--fix-cortex-a53-843419|--fix-cortex-a53-843419) ;;
+        -mfix-cortex-a53-843419|-Wl,--fix-cortex-a53-843419|--fix-cortex-a53-843419) ;;
         *) set -- "\$@" "\$a" ;;
     esac
     i=\$((i + 1))
