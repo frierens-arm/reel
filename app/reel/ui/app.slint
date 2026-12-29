@@ -1275,6 +1275,8 @@ export component MainWindow inherits Window {
     in-out property <string> status;
     in-out property <string> banner;
     in-out property <string> gpu_line;
+    in-out property <string> mode_line;
+    in-out property <bool> compat_active: false;
     in-out property <string> version: "0.1.0";
     in-out property <int> tab_count: 0;
     in-out property <bool> booting: true;
@@ -1296,6 +1298,7 @@ export component MainWindow inherits Window {
     in-out property <string> subtitle_language;
     in-out property <bool> hwdec_off: false;
     in-out property <bool> compat_force: false;
+    in-out property <string> compat_choice: "auto";
     in-out property <string> sleep_minutes: "0";
     in-out property <bool> sync_enabled: false;
     in-out property <string> sync_kind: "webdav";
@@ -2278,8 +2281,17 @@ export component MainWindow inherits Window {
                                 Field { text <=> root.sleep_minutes; placeholder: "0"; width: 90px; }
                             }
                             HairLine {}
-                            SettingRow { label: "Software decoding"; hint: "Compatibility mode, on every boot.";
-                                hw := Toggle { checked: root.hwdec_off; toggled => { root.hwdec_off = hw.checked; } }
+                            SettingRow { label: "Compatibility mode"; hint: "Auto detects AMD cards that need the software fix. On/Off override auto.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    GlassButton { label: "Auto"; compact: true; primary: root.compat_choice == "auto"; clicked => { root.compat_choice = "auto"; root.save_settings(); } }
+                                    GlassButton { label: "On"; compact: true; primary: root.compat_choice == "on"; clicked => { root.compat_choice = "on"; root.save_settings(); } }
+                                    GlassButton { label: "Off"; compact: true; primary: root.compat_choice == "off"; clicked => { root.compat_choice = "off"; root.save_settings(); } }
+                                }
+                            }
+                            HairLine {}
+                            SettingRow { label: "Active mode"; hint: root.gpu_line;
+                                Text { text: root.mode_line; color: root.compat_active ? Skin.amber-hi : Skin.ink-2; font-size: 11.5px; vertical-alignment: center; }
                             }
                         }
                     }
@@ -2545,6 +2557,13 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
+                }
+                Rectangle { width: 1px; height: 15px; background: #ffffff1c; }
+                Text {
+                    text: root.mode_line;
+                    color: root.compat_active ? Skin.amber-hi : Skin.ink-2;
+                    font-size: 10px; font-weight: 600; vertical-alignment: center;
+                    accessible-label: "Mode: " + root.mode_line;
                 }
                 Rectangle { width: 1px; height: 15px; background: #ffffff1c; }
                 // Network: symbol + words, never colour alone.

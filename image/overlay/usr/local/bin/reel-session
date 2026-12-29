@@ -64,19 +64,48 @@ export PULSE_SERVER=unix:/run/pulse/native
 
 fails=$(cat "$STATE/failures" 2>/dev/null || echo 0)
 case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
-reason=$(cat "$STATE/last-failure" 2>/dev/null || true)
+last_failure=$(cat "$STATE/last-failure" 2>/dev/null || true)
+boot_request=0
 if [ -f "$STATE/compat-request" ]; then
     rm -f "$STATE/compat-request"
-    reason="Compatibility mode was selected in the boot menu."
+    boot_request=1
 fi
+force_file=0
 if [ -f "$STATE/force-compat" ]; then
-    reason="Software decoding is always on in Settings."
+    force_file=1
 fi
 
 while :; do
     soft=0
-    if [ "$fails" -ge 3 ] || [ -f "$STATE/force-compat" ] || [ -n "$reason" ]; then
-        soft=1
+    source="none"
+    reason=""
+    # The player owns GPU detection, the Settings choice and the manual
+    # overrides. Ask it for the boot mode before X starts.
+    plan=$(REEL_STATE_DIR="$STATE" REEL_BOOT_REQUEST="$boot_request" \
+        REEL_FORCE_COMPAT_FILE="$force_file" REEL_LAST_FAILURE="$last_failure" \
+        /usr/bin/reel --compat-plan 2>/dev/null || true)
+    plan_mode=$(printf '%s\n' "$plan" | sed -n 's/^compat=//p' | head -n 1)
+    plan_source=$(printf '%s\n' "$plan" | sed -n 's/^source=//p' | head -n 1)
+    plan_reason=$(printf '%s\n' "$plan" | sed -n 's/^reason=//p' | head -n 1)
+    if [ -n "$plan_mode" ]; then
+        case "$plan_mode" in
+            1) soft=1 ;;
+            *) soft=0 ;;
+        esac
+        source=${plan_source:-none}
+        reason=$plan_reason
+    else
+        # Fallback when the player cannot answer the plan query.
+        if [ "$boot_request" = 1 ]; then
+            reason="Compatibility mode was selected in the boot menu."
+        elif [ "$force_file" = 1 ]; then
+            reason="Software decoding is always on in Settings."
+        elif [ -n "$last_failure" ]; then
+            reason=$last_failure
+        fi
+        if [ "$fails" -ge 3 ] || [ "$boot_request" = 1 ] || [ "$force_file" = 1 ] || [ -n "$reason" ]; then
+            soft=1
+        fi
     fi
     xconf=""
     if [ "$soft" = 1 ]; then
@@ -106,7 +135,8 @@ while :; do
         wait "$xpid" 2>/dev/null
         fails=$((fails + 1))
         echo "$fails" > "$STATE/failures"
-        echo "$reason" > "$STATE/last-failure"
+        last_failure=$reason
+        echo "$last_failure" > "$STATE/last-failure"
         if [ "$soft" = 1 ]; then
             printf '\033[?25h' > /dev/tty1 2>/dev/null || true
             echo "Reel: Compatibility mode. $reason" > /dev/tty1 2>/dev/null || true
@@ -164,7 +194,7 @@ while :; do
             i=$((i + 1))
         done
     ) >/dev/null 2>&1 &
-    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_SCREEN="$screen" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
+    REEL_FORCE_COMPAT=$soft REEL_COMPAT_REASON="$reason" REEL_COMPAT_SOURCE="$source" REEL_SCREEN="$screen" /usr/bin/reel "$@" >> "$STATE/logs/player.log" 2>&1
     code=$?
     if [ "$code" -ne 0 ]; then
         say "player log: $(head -4 "$STATE/logs/player.log" 2>/dev/null | tr '\n' ' ')"
@@ -177,20 +207,20 @@ while :; do
 
     if [ "$code" -eq 0 ] && [ "$runtime" -ge 20 ]; then
         fails=0
-        reason=""
+        last_failure=""
         rm -f "$STATE/failures" "$STATE/last-failure"
         say "player ran for ${runtime}s, failure counter reset"
     else
         fails=$((fails + 1))
         echo "$fails" > "$STATE/failures"
-        reason="The player exited with code $code after ${runtime}s."
-        echo "$reason" > "$STATE/last-failure"
-        say "failure $fails: $reason"
+        last_failure="The player exited with code $code after ${runtime}s."
+        echo "$last_failure" > "$STATE/last-failure"
+        say "failure $fails: $last_failure"
     fi
     if [ "$fails" -ge 3 ]; then
-        reason="The player failed to start $fails times. Software decoding is on."
-        echo "$reason" > "$STATE/last-failure"
-        say "$reason"
+        last_failure="The player failed to start $fails times. Software decoding is on."
+        echo "$last_failure" > "$STATE/last-failure"
+        say "$last_failure"
     fi
     sleep 1
 done

@@ -39,6 +39,18 @@ pub enum HwDec {
     Off,
 }
 
+/// Compatibility mode preference. `Auto` lets Reel detect an AMD GPU that
+/// needs the radeonsi workaround; `On` and `Off` are manual choices and win
+/// over automatic detection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CompatMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SyncKind {
@@ -130,6 +142,10 @@ pub struct Settings {
     pub enabled_extensions: Vec<String>,
     #[serde(default)]
     pub compat_force: bool,
+    /// None keeps files from older builds working: they used `compat_force`
+    /// and `hwdec` for the manual choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat_mode: Option<CompatMode>,
     #[serde(default)]
     pub remember_last: bool,
     /// Pointer size in logical pixels at 1x display scale. 24 is the
@@ -199,6 +215,7 @@ impl Default for Settings {
             store_index_url: String::new(),
             enabled_extensions: Vec::new(),
             compat_force: false,
+            compat_mode: None,
             remember_last: true,
             pointer_size: default_pointer_size(),
             pointer_high_contrast: false,
@@ -212,6 +229,27 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The Compatibility mode choice. Old settings files that turned
+    /// Software decoding on still mean On.
+    pub fn compat_preference(&self) -> CompatMode {
+        if let Some(mode) = self.compat_mode {
+            return mode;
+        }
+        if self.compat_force || self.hwdec == HwDec::Off {
+            CompatMode::On
+        } else {
+            CompatMode::Auto
+        }
+    }
+
+    /// Save an explicit manual/auto choice and keep the older playback field
+    /// in step for any code that still reads it.
+    pub fn set_compat_preference(&mut self, mode: CompatMode) {
+        self.compat_mode = Some(mode);
+        self.hwdec = if mode == CompatMode::On { HwDec::Off } else { HwDec::Auto };
+        self.compat_force = false;
+    }
+
     pub fn path() -> PathBuf {
         state_dir().join("settings.json")
     }
@@ -286,7 +324,30 @@ mod tests {
         assert_eq!(parsed.pointer_size, 24);
         assert_eq!(parsed.glass_quality, "full");
         assert!(!parsed.reduce_motion);
+        assert_eq!(parsed.compat_preference(), CompatMode::Auto);
         let _ = std::fs::remove_dir_all(&dir);
         std::env::remove_var("REEL_STATE_DIR");
+    }
+
+    #[test]
+    fn compat_preference_migrates_and_roundtrips() {
+        let mut old = Settings::default();
+        old.hwdec = HwDec::Off;
+        assert_eq!(old.compat_preference(), CompatMode::On);
+        old.hwdec = HwDec::Auto;
+        old.compat_force = true;
+        assert_eq!(old.compat_preference(), CompatMode::On);
+
+        let mut s = Settings::default();
+        s.set_compat_preference(CompatMode::Off);
+        assert_eq!(s.compat_preference(), CompatMode::Off);
+        assert_eq!(s.hwdec, HwDec::Auto);
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.compat_preference(), CompatMode::Off);
+
+        s.set_compat_preference(CompatMode::On);
+        assert_eq!(s.compat_preference(), CompatMode::On);
+        assert_eq!(s.hwdec, HwDec::Off);
     }
 }

@@ -69,10 +69,12 @@ It contains:
 
 ## The player
 
-`app/reel` is a Rust binary with two modes:
+`app/reel` is a Rust binary with three modes:
 
 - normal UI (Slint, software renderer),
-- `--check`, which prints the GPU probe as JSON and exits.
+- `--check`, which prints the GPU probe as JSON and exits,
+- `--compat-plan`, which prints the boot Compatibility decision for the
+  session script as `compat=`, `source=` and `reason=` lines.
 
 mpv is a child process. The UI talks to it over its JSON IPC socket. That
 isolation is deliberate: if mpv crashes, the UI stays alive and shows the
@@ -105,10 +107,17 @@ kernel and exact failure in `reel-state/logs/gpu.log`.
 Hardware decoding is enabled only when the probe succeeds and the architecture
 is x86_64. On ARM it stays off by design until a driver is validated.
 
-Three failed starts (exit code != 0, or a run shorter than 20 seconds) make the
-session start the player with `REEL_FORCE_COMPAT=1`. The UI shows one line with
-the saved reason. The boot menu's Compatibility entry does the same before the
-first start.
+An AMD GPU (PCI vendor `1002`) with the `amdgpu` or `radeon` driver needs the
+radeonsi workaround, so Reel turns Compatibility mode on by itself. The
+session calls `reel --compat-plan` before X starts and gets the mode, source
+and reason from the same logic the player uses. Settings → Compatibility mode
+is Auto, On or Off; manual On and Off win over automatic detection. The boot
+menu's Compatibility entry forces it for that boot.
+
+A recorded failure (exit code != 0, or a run shorter than 20 seconds) makes the
+session start the player with `REEL_FORCE_COMPAT=1` and the saved reason; at
+three failures it shows that reason in the UI. The active mode and its source
+are shown in the status bar, in Settings and on the boot screen.
 
 ## Extensions
 

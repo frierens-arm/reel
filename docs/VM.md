@@ -4,6 +4,10 @@ The x86_64 image boots on any UEFI VM. The arm64 image boots on an arm64 VM.
 Apple Silicon Macs use their own virtualization backend, so the arm64 code runs
 natively and is not emulated.
 
+To start a ready-to-run `.qcow2` image from GitHub Actions without a USB stick,
+see [VM-IMAGE.md](VM-IMAGE.md). The steps here cover building and testing
+images locally; `tools/vm.sh` also accepts `.qcow2` files.
+
 ## QEMU (the automated test)
 
 ```sh
