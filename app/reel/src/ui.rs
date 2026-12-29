@@ -7,7 +7,7 @@ use crate::fmhy;
 use crate::library::{self, MediaFile};
 use crate::mpv::{self, Player, VideoOptions};
 use crate::providers;
-use crate::settings::{self, HwDec, Settings};
+use crate::settings::{self, CompatMode, Settings};
 use crate::shares;
 use crate::state::{WatchEntry, WatchState};
 use crate::store;
@@ -139,12 +139,27 @@ impl App {
         let _ = self.settings.save();
     }
 
-    fn gpu_line(&self) -> String {
-        let mode = if self.gpu.software_only { "software decode" } else { "hardware decode" };
-        if self.gpu.driver == "none" {
-            format!("GPU: not found · {mode}")
+    fn mode_line(&self) -> String {
+        if self.gpu.compat_enabled {
+            match self.gpu.compat_source.as_str() {
+                compat::SOURCE_AUTO_AMD => "Compatibility mode · auto (AMD GPU)".into(),
+                compat::SOURCE_MANUAL => "Compatibility mode · manual".into(),
+                compat::SOURCE_BOOT_MENU => "Compatibility mode · boot menu".into(),
+                compat::SOURCE_FAILURES => "Compatibility mode · fallback".into(),
+                _ => "Compatibility mode".into(),
+            }
+        } else if self.gpu.software_only {
+            "Normal mode · software decode".into()
         } else {
-            format!("GPU: {} {} · {mode}", self.gpu.vendor, self.gpu.driver)
+            "Normal mode · hardware decode".into()
+        }
+    }
+
+    fn gpu_line(&self) -> String {
+        if self.gpu.driver == "none" {
+            "GPU: not found".into()
+        } else {
+            format!("GPU: {} {}", self.gpu.vendor, self.gpu.driver)
         }
     }
 }
@@ -189,6 +204,17 @@ fn boot_screen_data(app: &App) -> (Vec<SharedString>, Vec<BootFact>) {
     let kernel = if app.gpu.kernel.is_empty() { "unknown".into() } else { app.gpu.kernel.clone() };
     let driver = if app.gpu.driver.is_empty() { "none".into() } else { app.gpu.driver.clone() };
     let decode = if app.gpu.software_only { "software" } else { "hardware" };
+    let mode = if app.gpu.compat_enabled {
+        match app.gpu.compat_source.as_str() {
+            compat::SOURCE_AUTO_AMD => "compatibility (auto)",
+            compat::SOURCE_MANUAL => "compatibility (manual)",
+            compat::SOURCE_BOOT_MENU => "compatibility (boot menu)",
+            compat::SOURCE_FAILURES => "compatibility (fallback)",
+            _ => "compatibility",
+        }
+    } else {
+        "normal"
+    };
     let audio = std::path::Path::new("/run/pulse/native").exists();
     let state = crate::settings::state_dir();
     let state_ok = state.is_dir();
@@ -222,6 +248,7 @@ fn boot_screen_data(app: &App) -> (Vec<SharedString>, Vec<BootFact>) {
         BootFact { key: "DISPLAY".into(), value: screen.into() },
         BootFact { key: "GPU".into(), value: driver.into() },
         BootFact { key: "DECODE".into(), value: decode.into() },
+        BootFact { key: "MODE".into(), value: mode.into() },
         BootFact { key: "LIBRARY".into(), value: format!("{} titles", app.media.len()).into() },
         BootFact { key: "EXTENSIONS".into(), value: format!("{enabled} enabled").into() },
     ];
@@ -372,6 +399,8 @@ fn refresh_lists(app: &App, ui: &MainWindow) {
     ui.set_recent_right(ModelRc::new(VecModel::from(recent_right)));
     ui.set_tab_count(app.media.len() as i32);
     ui.set_gpu_line(app.gpu_line().into());
+    ui.set_mode_line(app.mode_line().into());
+    ui.set_compat_active(app.gpu.compat_enabled);
 }
 
 fn share_rows(app: &App) -> Vec<ShareRow> {
@@ -405,6 +434,14 @@ fn refresh_extensions(app: &mut App, ui: &MainWindow) {
     ui.set_extensions(ModelRc::new(VecModel::from(ext_rows(app))));
 }
 
+fn compat_choice_text(mode: CompatMode) -> &'static str {
+    match mode {
+        CompatMode::Auto => "auto",
+        CompatMode::On => "on",
+        CompatMode::Off => "off",
+    }
+}
+
 fn set_settings_fields(ui: &MainWindow, s: &Settings) {
     ui.set_tmdb_key(s.tmdb_api_key.clone().into());
     ui.set_trakt_client_id(s.trakt_client_id.clone().into());
@@ -417,8 +454,10 @@ fn set_settings_fields(ui: &MainWindow, s: &Settings) {
     ui.set_subtitle_outline(s.subtitle_outline.to_string().into());
     ui.set_audio_language(s.audio_language.clone().into());
     ui.set_subtitle_language(s.subtitle_language.clone().into());
-    ui.set_hwdec_off(s.hwdec == HwDec::Off);
-    ui.set_compat_force(s.compat_force);
+    let compat = s.compat_preference();
+    ui.set_compat_choice(compat_choice_text(compat).into());
+    ui.set_hwdec_off(compat == CompatMode::On);
+    ui.set_compat_force(false);
     ui.set_sleep_minutes(s.sleep_minutes.to_string().into());
     ui.set_sync_enabled(s.sync.enabled);
     ui.set_sync_kind(match s.sync.kind {
@@ -456,8 +495,12 @@ fn read_settings(ui: &MainWindow, s: &mut Settings) {
     s.subtitle_outline = text(ui.get_subtitle_outline()).trim().parse().unwrap_or(2);
     s.audio_language = text(ui.get_audio_language()).trim().to_string();
     s.subtitle_language = text(ui.get_subtitle_language()).trim().to_string();
-    s.hwdec = if ui.get_hwdec_off() { HwDec::Off } else { HwDec::Auto };
-    s.compat_force = ui.get_compat_force();
+    let compat = match text(ui.get_compat_choice()).trim() {
+        "on" => CompatMode::On,
+        "off" => CompatMode::Off,
+        _ => CompatMode::Auto,
+    };
+    s.set_compat_preference(compat);
     s.sleep_minutes = text(ui.get_sleep_minutes()).trim().parse().unwrap_or(0);
     s.sync.enabled = ui.get_sync_enabled();
     s.sync.kind = if text(ui.get_sync_kind()).trim().eq_ignore_ascii_case("s3") {
@@ -645,7 +688,7 @@ fn start_playback(app: Arc<Mutex<App>>, ui: Weak<MainWindow>, media_id: String) 
             provider_id: String::new(),
         });
         let s = guard.settings.clone();
-        let soft = guard.gpu.software_only || s.compat_force || s.hwdec == HwDec::Off;
+        let soft = guard.gpu.software_only || s.compat_preference() == CompatMode::On;
         let options = VideoOptions {
             software: soft,
             start_secs: start,
@@ -780,10 +823,11 @@ fn save_bug_report(app: &App) -> Result<PathBuf, String> {
     text.push_str("Reel bug report\n===============\n");
     text.push_str(&format!("version: {}\narch: {}\nkernel: {}\n", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, compat::kernel_release()));
     text.push_str(&format!(
-        "gpu: vendor={} device={} driver={} node={} rw={} hardware={} reason={}\n",
-        app.gpu.vendor, app.gpu.device, app.gpu.driver, app.gpu.render_node, app.gpu.opened_read_write, app.gpu.hardware_decode, app.gpu.reason
+        "gpu: vendor={} device={} driver={} node={} rw={} hardware={} amd={} reason={}\n",
+        app.gpu.vendor, app.gpu.device, app.gpu.driver, app.gpu.render_node, app.gpu.opened_read_write, app.gpu.hardware_decode, app.gpu.amd_workaround, app.gpu.reason
     ));
-    text.push_str(&format!("compat: {}\n", app.compat_reason));
+    let compat_reason = if app.compat_reason.trim().is_empty() { &app.gpu.reason } else { &app.compat_reason };
+    text.push_str(&format!("compat: enabled={} source={} reason={}\n", app.gpu.compat_enabled, app.gpu.compat_source, compat_reason));
     text.push_str("\nsettings (secrets removed):\n");
     let mut safe = app.settings.clone();
     safe.tmdb_api_key = redact(&safe.tmdb_api_key);
@@ -1090,10 +1134,10 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
         ui.set_extensions(ModelRc::new(VecModel::from(ext_rows(&guard))));
         ui.set_shares(ModelRc::new(VecModel::from(share_rows(&guard))));
         ui.set_status("Ready. Files stay read-only. Watch state lives on the stick.".into());
-        if guard.gpu.software_only && (!compat_reason.is_empty() || guard.settings.compat_force) {
-            ui.set_banner(compat::compatibility_line(&compat_reason).into());
+        let banner_reason = if compat_reason.trim().is_empty() { &guard.gpu.reason } else { &compat_reason };
+        if guard.gpu.compat_enabled {
+            ui.set_banner(compat::compatibility_line(banner_reason).into());
         }
-        ui.set_gpu_line(guard.gpu_line().into());
     }
 
     {
@@ -1330,17 +1374,29 @@ pub fn run(gpu: GpuReport, compat_reason: String) -> Result<(), String> {
             let Some(ui) = weak.upgrade() else { return };
             let mut guard = app.lock().unwrap();
             let old_sleep = guard.settings.sleep_minutes;
+            let old_compat = guard.settings.compat_preference();
             read_settings(&ui, &mut guard.settings);
+            let compat_changed = guard.settings.compat_preference() != old_compat;
             apply_globals(&ui, &guard.settings);
             if guard.settings.sleep_minutes != old_sleep {
                 guard.session.arm(guard.settings.sleep_minutes);
             }
             apply_timer_ui(&ui, &guard.session);
-            match guard.settings.save() {
-                Ok(()) => ui.set_status("Settings saved on the stick.".into()),
+            let saved = guard.settings.save();
+            let compat = guard.settings.compat_preference();
+            ui.set_hwdec_off(compat == CompatMode::On);
+            ui.set_compat_choice(compat_choice_text(compat).into());
+            match saved {
+                Ok(()) => ui.set_status(
+                    if compat_changed {
+                        "Settings saved on the stick. Restart Reel to apply the new Compatibility mode."
+                    } else {
+                        "Settings saved on the stick."
+                    }
+                    .into(),
+                ),
                 Err(e) => ui.set_status(format!("Cannot save settings: {e}").into()),
             }
-            ui.set_hwdec_off(guard.settings.hwdec == HwDec::Off);
         });
     }
     {

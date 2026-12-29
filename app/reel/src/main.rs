@@ -27,9 +27,20 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if args.iter().any(|a| a == "--compat-plan") {
+        let plan = compat::boot_plan();
+        println!("compat={}", if plan.enabled { 1 } else { 0 });
+        println!("source={}", plan.source);
+        println!("reason={}", plan.reason.replace('\n', " "));
+        return ExitCode::SUCCESS;
+    }
+
+    let manual = settings::Settings::load().compat_preference();
     let force_software = args.iter().any(|a| a == "--compat")
         || std::env::var("REEL_FORCE_COMPAT").map(|v| v == "1").unwrap_or(false);
-    let report = compat::probe(force_software);
+    let force_reason = std::env::var("REEL_COMPAT_REASON").ok().filter(|s| !s.trim().is_empty());
+    let force_source = std::env::var("REEL_COMPAT_SOURCE").ok().filter(|s| !s.trim().is_empty());
+    let report = compat::probe(compat::ProbeOptions { manual, force_software, force_reason, force_source });
     compat::write_report(&report);
 
     if args.iter().any(|a| a == "--check") {

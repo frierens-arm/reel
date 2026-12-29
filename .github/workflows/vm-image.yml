@@ -1,0 +1,52 @@
+name: vm-image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vm-image:
+    name: VM image (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            squashfs-tools mtools fdisk dosfstools qemu-utils cpio zstd \
+            qemu-system-x86 qemu-efi-aarch64 ovmf systemd-boot-efi
+      - name: Build bootable image
+        run: ./build.sh --arch ${{ matrix.arch }}
+      - name: Convert to qcow2
+        run: |
+          img="dist/reel-${{ matrix.arch }}.img"
+          out="dist/reel-${{ matrix.arch }}.qcow2"
+          qemu-img convert -f raw -O qcow2 "$img" "$out"
+          rm -f "$img" "$img.sha256"
+          (cd dist && sha256sum "reel-${{ matrix.arch }}.qcow2" > "reel-${{ matrix.arch }}.qcow2.sha256")
+          ls -lh "$out"
+          cat "$out.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reel-vm-${{ matrix.arch }}
+          path: |
+            dist/reel-${{ matrix.arch }}.qcow2
+            dist/reel-${{ matrix.arch }}.qcow2.sha256
+          if-no-files-found: error
+          retention-days: 14

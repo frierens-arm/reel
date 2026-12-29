@@ -39,10 +39,12 @@ under GPL-3.0; no Mio source was copied. See [NOTICE](NOTICE).
 - **Resume anywhere.** Position, episode and list are saved to one small file on
   the stick. Optional sync to your own WebDAV folder or S3 bucket. No paid
   server is involved.
-- **Compatibility mode.** One entry in the boot menu starts the player with
-  software decoding. A GPU fault never stops the film. After three failed
-  starts Reel selects Compatibility mode itself and shows one line with the
-  reason. The GPU type and the failure are written to the stick.
+- **Compatibility mode.** On boot Reel detects an AMD GPU that needs the
+  radeonsi workaround (`amdgpu`/`radeon`, libva error -13) and turns software
+  decoding on by itself. Settings → Compatibility mode offers Auto, On and Off;
+  manual choices win over detection. The boot menu entry and the three-failure
+  fallback still work, and the active mode is shown on screen. The GPU type,
+  mode and reason are written to the stick.
 - **Files from the booted computer**, mounted read-only, plus SMB, NFS, SFTP,
   FTP and WebDAV shares.
 - **Torrent streaming into RAM.** The download folder is on `/run` (RAM);
@@ -242,12 +244,18 @@ video window or Esc to stop; Reel comes back and saves your position.
 
 ### Compatibility mode
 
-- Boot menu → **Reel (Compatibility mode)**. This selects the framebuffer
-  display configuration and `--hwdec=no --vo=x11` in mpv.
-- Or Settings → **Software decoding** to keep it on for every boot.
-- Reel counts failed starts. On the third failure it starts with software
-  decoding and shows: *Compatibility mode: software decoding is on.* followed
-  by the reason.
+- On boot Reel detects an AMD card that needs the radeonsi workaround
+  (libva/radeonsi error -13) and turns Compatibility mode on by itself.
+  Compatibility mode selects the framebuffer display configuration and
+  `--hwdec=no --vo=x11` in mpv.
+- Boot menu → **Reel (Compatibility mode)** forces it for that boot.
+- Settings → **Compatibility mode** offers **Auto**, **On** and **Off**. On and
+  Off are manual choices and win over automatic detection.
+- Reel counts failed starts. A failure starts the next try with software
+  decoding, and on the third failure it shows: *Compatibility mode: software
+  decoding is on.* followed by the reason.
+- The bottom status bar, Settings → Active mode, the top banner and the boot
+  screen show which mode is active and why.
 - The report is on the stick at `reel-state/logs/gpu.log`, and one click in
   Settings copies everything to `reel-state/reports/`.
 
@@ -297,6 +305,10 @@ Graphics use the Mesa free drivers. Hardware decoding is off on ARM until the
 driver is known to work; Compatibility mode works there too.
 
 ## Run it on an Apple Silicon Mac
+
+No USB stick? Every push to `main` uploads ready-to-run `.qcow2` VM images as
+GitHub Actions artifacts (free, no account or key needed). Steps for UTM, QEMU
+on macOS and Linux are in [docs/VM-IMAGE.md](docs/VM-IMAGE.md).
 
 A Mac cannot boot a USB stick, so run the arm64 image in a virtual machine with
 Apple's virtualization backend. This is native ARM, not emulation.

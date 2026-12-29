@@ -122,7 +122,8 @@ sudo dd if=dist/reel-x86_64.img of=/dev/sdX bs=16M conv=fsync status=progress
 ## Running a single app build
 
 ```sh
-cargo run -p reel -- --check      # GPU probe as JSON
+cargo run -p reel -- --check      # GPU probe and Compatibility mode as JSON
+cargo run -p reel -- --compat-plan  # boot mode decision for the session script
 cargo run -p reel                  # UI, for development on an X11 desktop
 ```
 

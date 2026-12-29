@@ -4,8 +4,9 @@
 #
 #   tools/vm.sh [x86_64|aarch64] [image]
 #
-# The image defaults to dist/reel-<arch>.img. The architecture defaults to the
-# host: x86_64 on a PC, aarch64 on an Apple Silicon Mac.
+# The image defaults to dist/reel-<arch>.img. A .qcow2 image is accepted too.
+# The architecture defaults to the host: x86_64 on a PC, aarch64 on an Apple
+# Silicon Mac.
 #
 # Writes dist/vm-<arch>/serial.log and screen.png, and returns 0 only when the
 # session reached the player.
@@ -31,6 +32,10 @@ TOOLS=${REEL_TOOLS:-$BUILD/tools}
 DIST=$ROOT/dist
 IMAGE=${2:-$DIST/reel-$ARCH.img}
 [ -f "$IMAGE" ] || { echo "no image $IMAGE" >&2; exit 1; }
+case "$IMAGE" in
+    *.qcow2|*.QCOW2) IMG_FMT=qcow2 ;;
+    *) IMG_FMT=raw ;;
+esac
 WORK=$DIST/vm-$ARCH
 mkdir -p "$WORK"
 LOG=$WORK/serial.log
@@ -157,7 +162,7 @@ x86_64)
         set -- "$@" -bios "$CODE"
     fi
     VNC_PORT=5901
-    set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
+    set -- "$@" -drive "file=$IMAGE,format=$IMG_FMT,if=virtio" \
         -vga std \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
         -device virtio-keyboard-pci -device virtio-tablet-pci
@@ -191,7 +196,7 @@ aarch64)
         set -- "$@" -bios "$CODE"
     fi
     VNC_PORT=5902
-    set -- "$@" -drive "file=$IMAGE,format=raw,if=virtio" \
+    set -- "$@" -drive "file=$IMAGE,format=$IMG_FMT,if=virtio" \
         -device VGA \
         -device virtio-net-pci,netdev=n0 -netdev user,id=n0 \
         -device virtio-keyboard-pci -device virtio-tablet-pci

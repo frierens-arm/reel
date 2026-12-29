@@ -4,12 +4,28 @@
 //! render node read-only. VA-API needs read-write, so this probe opens the
 //! node with O_RDWR and asks the DRM driver for its version. A failure is
 //! not fatal: Reel falls back to software decoding and records the reason.
+//!
+//! AMD GPUs that use the radeonsi driver can still fail video decode with
+//! libva error -13. Compatibility mode is turned on for them automatically
+//! unless the user chose On or Off in Settings.
 
+use crate::settings::{CompatMode, Settings};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SOURCE_AUTO_AMD: &str = "auto-amd";
+pub const SOURCE_MANUAL: &str = "manual";
+pub const SOURCE_BOOT_MENU: &str = "boot-menu";
+pub const SOURCE_FAILURES: &str = "failures";
+pub const SOURCE_MANUAL_OFF: &str = "manual-off";
+pub const SOURCE_NONE: &str = "none";
+
+fn default_source() -> String {
+    SOURCE_NONE.into()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GpuReport {
@@ -23,6 +39,16 @@ pub struct GpuReport {
     /// Hardware decoding is allowed only when the probe is clean.
     pub hardware_decode: bool,
     pub software_only: bool,
+    /// True when the GPU is an AMD card that needs the radeonsi workaround.
+    #[serde(default)]
+    pub amd_workaround: bool,
+    /// True when Compatibility mode is active for this start.
+    #[serde(default)]
+    pub compat_enabled: bool,
+    /// Why the mode was chosen: auto-amd, manual, manual-off, boot-menu,
+    /// failures or none.
+    #[serde(default = "default_source")]
+    pub compat_source: String,
     pub reason: String,
     pub kernel: String,
 }
@@ -39,10 +65,28 @@ impl Default for GpuReport {
             drm_version: String::new(),
             hardware_decode: false,
             software_only: true,
+            amd_workaround: false,
+            compat_enabled: false,
+            compat_source: SOURCE_NONE.into(),
             reason: "no GPU probe".into(),
             kernel: kernel_release(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompatDecision {
+    pub enabled: bool,
+    pub source: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProbeOptions {
+    pub manual: CompatMode,
+    pub force_software: bool,
+    pub force_reason: Option<String>,
+    pub force_source: Option<String>,
 }
 
 pub fn kernel_release() -> String {
@@ -53,12 +97,12 @@ fn timestamp() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn read_uevent(path: &Path) -> Option<String> {
-    fs::read_to_string(path).ok()
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
 }
 
-fn attr(dir: &Path, name: &str) -> String {
-    fs::read_to_string(dir.join(name)).map(|s| s.trim().to_string()).unwrap_or_default()
+fn read_uevent(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()
 }
 
 fn driver_name(dir: &Path) -> String {
@@ -66,6 +110,78 @@ fn driver_name(dir: &Path) -> String {
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "unknown".into())
+}
+
+/// True for an AMD GPU that uses the radeonsi userspace driver (kernel
+/// `amdgpu` or `radeon`). Those cards need Compatibility mode when libva
+/// fails with error -13. `device` is the PCI id (`1002:1638`) when available.
+pub fn needs_amd_workaround(device: &str, vendor: &str, driver: &str) -> bool {
+    let driver = driver.trim().to_ascii_lowercase();
+    if !matches!(driver.as_str(), "amdgpu" | "radeon" | "radeonsi") {
+        return false;
+    }
+    let vendor_id = device
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches("0x")
+        .to_ascii_lowercase();
+    vendor_id == "1002" || vendor.trim().eq_ignore_ascii_case("AMD")
+}
+
+/// Pick the Compatibility mode for this start.
+///
+/// Precedence: boot menu entry, manual On, earlier failure fallback, manual
+/// Off, then automatic AMD detection. Manual Off beats automatic detection.
+pub fn decide_compat(
+    manual: CompatMode,
+    boot_request: bool,
+    failure: Option<&str>,
+    amd_workaround: bool,
+    driver: &str,
+) -> CompatDecision {
+    if boot_request {
+        return CompatDecision {
+            enabled: true,
+            source: SOURCE_BOOT_MENU.into(),
+            reason: "Compatibility mode was selected in the boot menu.".into(),
+        };
+    }
+    if manual == CompatMode::On {
+        return CompatDecision {
+            enabled: true,
+            source: SOURCE_MANUAL.into(),
+            reason: "Compatibility mode is on in Settings.".into(),
+        };
+    }
+    if let Some(failure) = failure.map(str::trim).filter(|f| !f.is_empty()) {
+        return CompatDecision {
+            enabled: true,
+            source: SOURCE_FAILURES.into(),
+            reason: failure.to_string(),
+        };
+    }
+    if manual == CompatMode::Off {
+        return CompatDecision {
+            enabled: false,
+            source: SOURCE_MANUAL_OFF.into(),
+            reason: "Compatibility mode is off in Settings.".into(),
+        };
+    }
+    if amd_workaround {
+        let drv = if driver.trim().is_empty() { "radeonsi" } else { driver.trim() };
+        return CompatDecision {
+            enabled: true,
+            source: SOURCE_AUTO_AMD.into(),
+            reason: format!("AMD GPU ({drv}) needs the radeonsi workaround (libva error -13)."),
+        };
+    }
+    CompatDecision {
+        enabled: false,
+        source: SOURCE_NONE.into(),
+        reason: String::new(),
+    }
 }
 
 /// Open the render node read-write and issue DRM_IOCTL_VERSION.
@@ -125,9 +241,8 @@ fn probe_render_node(node: &Path) -> (bool, bool, String) {
     )
 }
 
-/// Inspect the system and decide how to play. The probe never assumes that
-/// a GPU works: on ARM it stays off until the driver is proven.
-pub fn probe(force_software: bool) -> GpuReport {
+/// Inspect the system hardware. This does not apply Compatibility mode.
+fn probe_hardware() -> GpuReport {
     let mut report = GpuReport::default();
     let mut reason = String::new();
     let mut candidate: Option<(String, PathBuf)> = None;
@@ -183,7 +298,7 @@ pub fn probe(force_software: bool) -> GpuReport {
             reason.push_str("no DRM render node found");
             report.reason = reason;
             report.software_only = true;
-            return finish(report, force_software);
+            return report;
         }
     };
 
@@ -194,7 +309,7 @@ pub fn probe(force_software: bool) -> GpuReport {
         reason = msg;
         report.software_only = true;
         report.reason = reason;
-        return finish(report, force_software);
+        return report;
     }
 
     // ARM GPU drivers are not trusted for VA-API yet, as the design asks.
@@ -202,34 +317,91 @@ pub fn probe(force_software: bool) -> GpuReport {
     if arm {
         report.software_only = true;
         report.reason = format!("{} on ARM: hardware decoding stays off until the driver is validated", report.driver);
-        return finish(report, force_software);
+        return report;
     }
     // NVIDIA's DRM node is fine, but Reel does not bundle NVENC/NVDEC VA-API.
     if report.driver.contains("nvidia") || report.vendor.starts_with("NVIDIA") {
         report.software_only = true;
         report.reason = "NVIDIA has no supported VA-API driver in Reel".into();
-        return finish(report, force_software);
+        return report;
     }
     // A clean render node with a Mesa VA-API driver is the normal case.
     let vaapi_driver = Path::new("/usr/lib/dri").exists();
     if !vaapi_driver {
         report.software_only = true;
         report.reason = "Mesa VA-API drivers are not installed".into();
-        return finish(report, force_software);
+        return report;
     }
     report.hardware_decode = true;
     report.software_only = false;
     report.reason = format!("{} render node opened read-write", report.driver);
-    finish(report, force_software)
+    report
 }
 
-fn finish(mut report: GpuReport, force_software: bool) -> GpuReport {
-    if force_software && !report.software_only {
+fn forced_decision(report: &GpuReport, opts: &ProbeOptions) -> CompatDecision {
+    let source = opts
+        .force_source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(SOURCE_MANUAL)
+        .to_string();
+    let reason = opts
+        .force_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if source == SOURCE_AUTO_AMD {
+                decide_compat(CompatMode::Auto, false, None, true, &report.driver).reason
+            } else {
+                "Compatibility mode was requested.".into()
+            }
+        });
+    CompatDecision { enabled: true, source, reason }
+}
+
+fn apply_compat(mut report: GpuReport, decision: CompatDecision) -> GpuReport {
+    report.compat_enabled = decision.enabled;
+    report.compat_source = decision.source;
+    if decision.enabled {
         report.software_only = true;
         report.hardware_decode = false;
-        report.reason = "Compatibility mode was requested".into();
+        report.reason = decision.reason;
     }
     report
+}
+
+/// Inspect the system and decide how to play. The probe never assumes that
+/// a GPU works: on ARM it stays off until the driver is proven. An AMD card
+/// that needs the radeonsi workaround turns Compatibility mode on by itself
+/// unless the manual setting says otherwise.
+pub fn probe(opts: ProbeOptions) -> GpuReport {
+    let mut report = probe_hardware();
+    report.amd_workaround = needs_amd_workaround(&report.device, &report.vendor, &report.driver);
+    let decision = if opts.force_software {
+        forced_decision(&report, &opts)
+    } else {
+        decide_compat(opts.manual, false, None, report.amd_workaround, &report.driver)
+    };
+    apply_compat(report, decision)
+}
+
+/// Decide the boot mode for the session script (`reel --compat-plan`).
+/// The script passes the boot menu request, earlier failure and the legacy
+/// force-compat file through the environment.
+pub fn boot_plan() -> CompatDecision {
+    let settings = Settings::load();
+    let mut manual = settings.compat_preference();
+    if env_flag("REEL_FORCE_COMPAT_FILE") || env_flag("REEL_FORCE_COMPAT") {
+        manual = CompatMode::On;
+    }
+    let boot_request = env_flag("REEL_BOOT_REQUEST");
+    let failure = std::env::var("REEL_LAST_FAILURE").ok().filter(|s| !s.trim().is_empty());
+    let report = probe_hardware();
+    let amd = needs_amd_workaround(&report.device, &report.vendor, &report.driver);
+    decide_compat(manual, boot_request, failure.as_deref(), amd, &report.driver)
 }
 
 /// Append the report to the stick. The file is plain text so a user can
@@ -241,7 +413,7 @@ pub fn write_report(report: &GpuReport) {
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(
             f,
-            "--- {} ---\narch={} kernel={} vendor={} device={} driver={} node={} rw={} drm={} hardware={} compat={} reason={}",
+            "--- {} ---\narch={} kernel={} vendor={} device={} driver={} node={} rw={} drm={} hardware={} compat={} amd={} compat_mode={} source={} reason={}",
             timestamp(),
             report.arch,
             report.kernel,
@@ -253,6 +425,9 @@ pub fn write_report(report: &GpuReport) {
             report.drm_version,
             report.hardware_decode,
             report.software_only,
+            report.amd_workaround,
+            report.compat_enabled,
+            report.compat_source,
             report.reason
         );
     }
@@ -264,5 +439,57 @@ pub fn compatibility_line(reason: &str) -> String {
         "Compatibility mode: software decoding is on.".into()
     } else {
         format!("Compatibility mode: software decoding is on. {reason}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_amd_radeonsi_cards() {
+        assert!(needs_amd_workaround("1002:1638", "AMD", "amdgpu"));
+        assert!(needs_amd_workaround("1002:15d8", "", "radeon"));
+        assert!(needs_amd_workaround("", "AMD", "amdgpu"));
+        assert!(needs_amd_workaround("0x1002:744c", "", "amdgpu"));
+        assert!(!needs_amd_workaround("8086:9a49", "Intel", "i915"));
+        assert!(!needs_amd_workaround("10de:25a0", "NVIDIA", "nouveau"));
+        assert!(!needs_amd_workaround("1af4:1050", "PCI 1af4", "virtio_gpu"));
+        assert!(!needs_amd_workaround("", "ARM/SoC", "msm"));
+        assert!(!needs_amd_workaround("1002:1638", "AMD", "amdgpu-pro"));
+    }
+
+    #[test]
+    fn auto_mode_enables_only_for_amd() {
+        let amd = decide_compat(CompatMode::Auto, false, None, true, "amdgpu");
+        assert!(amd.enabled);
+        assert_eq!(amd.source, SOURCE_AUTO_AMD);
+        assert!(amd.reason.contains("radeonsi"));
+        let intel = decide_compat(CompatMode::Auto, false, None, false, "i915");
+        assert!(!intel.enabled);
+        assert_eq!(intel.source, SOURCE_NONE);
+        assert!(intel.reason.is_empty());
+    }
+
+    #[test]
+    fn manual_setting_wins_over_auto_detection() {
+        let on = decide_compat(CompatMode::On, false, None, false, "i915");
+        assert!(on.enabled);
+        assert_eq!(on.source, SOURCE_MANUAL);
+        let off = decide_compat(CompatMode::Off, false, None, true, "amdgpu");
+        assert!(!off.enabled);
+        assert_eq!(off.source, SOURCE_MANUAL_OFF);
+    }
+
+    #[test]
+    fn boot_menu_and_failure_fallback_still_work() {
+        let boot = decide_compat(CompatMode::Off, true, None, false, "i915");
+        assert!(boot.enabled);
+        assert_eq!(boot.source, SOURCE_BOOT_MENU);
+        let failed = decide_compat(CompatMode::Auto, false, Some("player exited"), false, "i915");
+        assert!(failed.enabled);
+        assert_eq!(failed.source, SOURCE_FAILURES);
+        assert_eq!(failed.reason, "player exited");
+        assert!(!decide_compat(CompatMode::Auto, false, Some("  "), false, "i915").enabled);
     }
 }
